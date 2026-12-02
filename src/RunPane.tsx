@@ -1,10 +1,38 @@
 import {useState} from 'react';
 import type {Copy} from './i18n.ts';
 import type {SessionManager,Snapshot} from './session.ts';
+import {commandLabels,translations} from './i18n.ts';
 
 const lifecycleLabels={
  disarmed:'runDisarmed',armed:'runArmed',running:'runRunning',paused:'runPaused',completed:'runCompleted',
 } as const;
+
+function ExecutionStepResult({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
+ const view=state.runView!;
+ const [execution,setExecution]=useState(view.record.active_execution_id??view.record.last_execution_id??'');
+ const [step,setStep]=useState('');
+ const result=view.stepResult;
+ const labels=copy===translations.zh?commandLabels.zh:commandLabels.en;
+ const show=(value:string|null)=>value===null?copy.noStepEvidence:labels[value]??value;
+ const flag=(value:boolean|null)=>value===null?copy.noStepEvidence:value?copy.stepYes:copy.stepNo;
+ return <section aria-label={copy.readStepResult}>
+  <form className="command-search execution-step-query" onSubmit={event=>{event.preventDefault();void manager.readExecutionStep(execution.trim(),step.trim());}}>
+   <label>{copy.stepExecution}<input id="inspect-execution" required maxLength={128} value={execution} onChange={event=>setExecution(event.target.value)}/></label>
+   <label>{copy.inspectStepId}<input id="inspect-step" list="published-step-ids" required maxLength={128} value={step} onChange={event=>setStep(event.target.value)}/></label>
+   <datalist id="published-step-ids">{view.verifiedSteps?.flatMap(group=>group.steps.map(item=><option key={item.id} value={item.id}/>))}</datalist>
+   <button disabled={state.busy||!execution.trim()||!step.trim()}>{copy.readStepResult}</button>
+  </form>
+  {result&&<dl className="facts" aria-live="polite">{[
+   [copy.stepExecution,result.execution_ref.object_id],[copy.inspectStepId,result.step_id],[copy.stepSubmission,result.submission_state==='accepted'?copy.stepAccepted:show(result.submission_state)],
+   [copy.commandId,result.command_ref?.object_id??copy.noStepEvidence],[copy.commandOutcome,show(result.terminal?.outcome??null)],
+   [copy.commandEffect,show(result.terminal?.effect_status??null)],[copy.commandResources,show(result.terminal?.resource_status??null)],
+   [copy.stepTerminalRevision,result.terminal?.record_ref.revision??copy.noStepEvidence],[copy.stepTerminalDigest,result.terminal?.record_ref.digest??copy.noStepEvidence],
+   [copy.commandReason,show(result.terminal?.reason_code??null)],[copy.stepProtection,result.protection??copy.none],
+   [copy.stepCompleted,flag(result.completion_recorded)],[copy.stepReconcile,flag(result.reconciliation_required)],
+   [copy.stepRecovery,result.recovery_decision??copy.none]
+  ].map(([label,value])=><div className="fact" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+ </section>;
+}
 
 export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
  const [runId,setRunId]=useState(()=>state.runView?.record.run_id??'');
@@ -77,6 +105,7 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
      </div>;
     })}
    </details>}
+   <ExecutionStepResult key={record.run_id} manager={manager} state={state} copy={copy}/>
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>
   </div>}

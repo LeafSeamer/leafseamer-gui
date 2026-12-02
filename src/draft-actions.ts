@@ -9,7 +9,8 @@ type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';verifiedProgramDigest?:string;
+type ExecutionStep=Extract<Results['seamer']['getExecutionStep'],{status:'200'}>['body'];
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;verifiedProgramDigest?:string;
  verifiedSteps?:ReturnType<typeof publishedStepGroups>}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
@@ -169,6 +170,23 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
   return slot;
  }
  return {restore,api:{
+  readExecutionStep(executionId:string,stepId:string){return action(async alive=>{
+   const current=state().runView;
+   if(!current)return fail('stale');
+   const {stepResult:previous,...view}=current;
+   publish({runView:view,activationSlot:state().activationSlot});
+   try{validateAutomationModel('LifecycleId',executionId);validateAutomationModel('LifecycleId',stepId);}catch{return fail('invalid_execution_step');}
+   await token(['run.read'],alive);
+   const runId=view.record.run_id;
+   const response=await ready().getExecutionStep(runId,executionId,stepId);alive();accept(response.status,'200');
+   if(response.status!=='200')return;
+   const step=response.body,command=step.command_ref,terminal=step.terminal?.record_ref;
+   if(state().runView!==view)return fail('stale');
+   if(step.run_id!==runId||step.step_id!==stepId||step.execution_ref.object_id!==executionId||!sameScope(step.execution_ref.scope)||
+    terminal&&(!command||terminal.object_id!==command.object_id||terminal.scope.authority_service_id!==command.scope.authority_service_id||
+    terminal.scope.database_instance_id!==command.scope.database_instance_id||BigInt(terminal.revision)<BigInt(command.revision)))return fail('incompatible');
+   publish({runView:{...view,stepResult:step},activationSlot:state().activationSlot});
+  });},
   readActiveRun(definitionId:string){return action(async alive=>{
    publish({activationSlot:null,runView:null});
    if(!id(definitionId))return fail('invalid_definition_id');

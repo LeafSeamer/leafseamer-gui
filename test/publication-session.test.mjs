@@ -46,6 +46,28 @@ test('已发布步骤保留并行分组、转换身份和阶段顺序',()=>{
  assert.deepEqual(groups.map(g=>[g.transitionId,g.from,g.to,g.phase,g.steps[0].id]),[
   ['show','idle','live','exit','wait'],['show','idle','live','enter','switch']]);
 });
+test('执行结果绑定运行、步骤和服务实例，失败时清除原结果',async()=>{
+ const f=await fixture();
+ await f.manager.readRun(f.run.run_id);
+ const ref={kind:'execution',scope:f.run.scope,object_id:'execution',revision:'1',digest:f.artifact.program_digest};
+ const result={run_id:f.run.run_id,step_id:'step',execution_ref:ref,completion_recorded:false,reconciliation_required:null,
+  protection:null,recovery_decision:null,submission_state:null,command_ref:null,terminal:null};
+ for(const patch of [null,{run_id:'other'},{step_id:'other'},{execution_ref:{...ref,object_id:'other'}},
+  {execution_ref:{...ref,scope:{...ref.scope,database_instance_id:'other'}}}]){
+  f.remote.getExecutionStep=async(run,execution,step)=>{
+   assert.deepEqual([run,execution,step],[f.run.run_id,'execution','step']);
+   return {status:'200',body:{...result,...patch}};
+  };
+  await f.manager.readExecutionStep('execution','step');
+  const state=f.manager.getSnapshot();
+  assert.deepEqual(state.runView.stepResult,patch?undefined:result);
+  assert.equal(state.notice,patch?'incompatible':null);
+ }
+ f.remote.getExecutionStep=async()=>({status:'403'});
+ await f.manager.readExecutionStep('execution','step');
+ assert.equal(f.manager.getSnapshot().runView.stepResult,undefined);
+ assert.equal(f.manager.getSnapshot().notice,'forbidden');
+});
 test('从运行核验固定发布原件，不改变用于新建运行的发布选择',async()=>{
  const f=await fixture();
  await f.manager.readRun(f.run.run_id);
