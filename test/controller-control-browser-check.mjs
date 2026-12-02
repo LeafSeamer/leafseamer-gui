@@ -50,6 +50,21 @@ export async function verifyControl({page,requests,output}) {
       await page.screenshot({path:path.join(output,'control-mobile.png'),fullPage:true});await page.setViewportSize({width:1440,height:900});
     }
     await pane.getByRole('button',{name:'关闭已确认记录',exact:true}).click();
+    if(mode==='手动'){
+      const transferWrites=()=>requests.filter(r=>r.method==='POST'&&r.path.includes('/control/transfers')).length;
+      const before=transferWrites();await pane.getByText('控制权转交',{exact:true}).click();
+      await pane.getByLabel('操作原因',{exact:true}).fill('场次人员交接');
+      await pane.getByLabel('接收人主体标识',{exact:true}).fill('next-operator');
+      await pane.getByRole('button',{name:'准备发起邀请',exact:true}).click();
+      await pane.locator('[data-control-phase="prepared"]').waitFor();
+      assert.match(await pane.innerText(),/next-operator/);
+      assert.equal(await pane.getByText('场次人员交接',{exact:true}).count(),1);
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:path.join(output,'transfer-preparation-mobile.png')});
+      await pane.getByRole('button',{name:'取消准备',exact:true}).click();
+      assert.equal(transferWrites(),before);await page.setViewportSize({width:1440,height:900});
+    }
   }
   assert.equal(writes().length,2);assert.equal(states.length,3);return 2;
 }

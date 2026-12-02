@@ -34,6 +34,91 @@ function fixture(){
   async prepare(){await manager.login('operator','synthetic-password');await manager.prepareControl('acquireControl','显式控制原因');}};
 }
 
+async function transferFixture(recipient=false){
+ const f=fixture(),other={...f.actor,principal_id:'partner'},owner=recipient?other:f.actor,target=recipient?f.actor:other;
+ f.session.permissions.push('control.transfer','control.accept');
+ f.setControl(c=>({...c,mode:'manual',holder:owner}));
+ await f.manager.login('operator','synthetic-password');
+ const offer={scope,device_id:'device',transfer_id:'invitation',revision:'1',offer_digest:'sha256:'+'4'.repeat(64),state:'offered',from_principal:owner,target_principal:target,
+  expected_control:{epoch:'control-epoch',version:'9007199254740993'},reason:'handover'};
+ let saved,context,sends=0;
+ const issue=f.client.createRequestContext;
+ f.client.createRequestContext=async body=>{const response=await issue(body);context=response.body.data;return response;};
+ f.client.getTransfer=async()=>({status:'200',body:structuredClone(offer)});
+ async function submit(operation,body){
+  sends++;const prepared=await prepareControlChange({scope,context,operation,device_id:'device',...(operation!=='offerTransfer'&&{transfer_id:'invitation'}),body});
+  if(operation==='cancelTransfer')Object.assign(offer,{state:'cancelled',revision:'2',offer_digest:'sha256:'+'5'.repeat(64)});
+  const accept=operation==='acceptTransfer';
+  if(accept)Object.assign(offer,{state:'accepted',accepted_operation_id:'accepted-operation',revision:'2'});
+  saved={identity:prepared.identity,result_kind:accept?'control_operation':'transfer_offer',
+   initial_result_ref:accept?{id:'accepted-operation',revision:'1',digest:'sha256:'+'6'.repeat(64)}:{id:offer.transfer_id,revision:offer.revision,digest:offer.offer_digest}};
+  return {status:'202',body:saved};
+ }
+ f.client.offerTransfer=(_device,body)=>submit('offerTransfer',body);
+ f.client.acceptTransfer=(_device,_id,body)=>submit('acceptTransfer',body);
+ f.client.cancelTransfer=(_device,_id,body)=>submit('cancelTransfer',body);
+ f.client.lookupControlRequest=async()=>({status:'200',body:{status:'found',receipt:saved}});
+ f.client.getControlOperation=async()=>({status:'200',body:{scope,device_id:'device',operation_id:'accepted-operation',kind:'transfer',requester:target,
+  revision:'1',operation_digest:saved.initial_result_ref.digest,identity:saved.identity,state:'pending',target:{holder:target}}});
+ return {...f,offer,target,sends:()=>sends};
+}
+test('持有人准备邀请、取消准备和查回回执，撤销绑定当前邀请修订',async()=>{
+ const f=await transferFixture();
+ await f.manager.prepareTransfer('offerTransfer','handover',f.target.principal_id,60000);
+ assert.deepEqual(f.manager.getSnapshot().controlAction.prepared.body.target_principal,f.target);
+ f.manager.dismissControl();assert.equal(f.sends(),0);
+ await f.manager.prepareTransfer('offerTransfer','handover',f.target.principal_id,60000);await f.manager.confirmControl();await f.manager.lookupControl();
+ assert.equal(f.manager.getSnapshot().controlOffer.transfer_id,'invitation');f.manager.dismissControl();
+ await f.manager.prepareTransfer('cancelTransfer','cancel');
+ assert.deepEqual(f.manager.getSnapshot().controlAction.prepared.body.expected_offer,{id:'invitation',revision:'1',digest:f.offer.offer_digest});
+ await f.manager.confirmControl();await f.manager.lookupControl();assert.equal(f.manager.getSnapshot().controlOffer.state,'cancelled');assert.equal(f.sends(),2);
+});
+test('只有目标人员可接受已读取的原邀请，迟到或错设备的读取无法准备',async()=>{
+ for(const fault of ['role','state','revision','device','control']){
+  const f=await transferFixture(fault!=='role');await f.manager.readTransfer('invitation');
+  if(fault==='state')f.offer.state='expired';
+  if(fault==='revision')f.offer.revision='2';
+  if(fault==='device')f.offer.device_id='other';
+  if(fault==='control')f.setControl(c=>({...c,effective_version:'9007199254740994'}));
+  await f.manager.prepareTransfer('acceptTransfer','accept');assert.equal(f.manager.getSnapshot().controlAction,null);assert.equal(f.sends(),0);
+ }
+});
+test('接受后丢失响应，重载只按原身份查控制操作，pending 保留原持有人',async()=>{
+ const f=await transferFixture(true);await f.manager.readTransfer('invitation');await f.manager.prepareTransfer('acceptTransfer','sensitive reason');
+ const send=f.client.acceptTransfer;f.client.acceptTransfer=async(...args)=>{await send(...args);throw new Error('lost');};
+ await f.manager.confirmControl();
+ assert.equal(f.manager.getSnapshot().session,null);assert.equal(f.data.size,1);assert.ok(![...f.data.values()][0].includes('sensitive reason'));
+ const restored=createSessionManager(site,f.client,f.storage);await restored.login('operator','synthetic-password');await restored.lookupControl();
+ const current=restored.getSnapshot();assert.equal(current.controlAction.operation.state,'pending');
+ assert.deepEqual(current.control.holder,f.offer.from_principal);assert.equal(f.sends(),1);
+});
+test('接受操作及撤销回执必须对应原邀请',async()=>{
+ const recipient=await transferFixture(true);
+ await recipient.manager.readTransfer('invitation');await recipient.manager.prepareTransfer('acceptTransfer','交接');
+ await recipient.manager.confirmControl();recipient.offer.accepted_operation_id='another-operation';
+ await recipient.manager.lookupControl();
+ assert.equal(recipient.manager.getSnapshot().notice,'incompatible');
+ assert.equal(recipient.manager.getSnapshot().controlAction.operation,null);
+ const owner=await transferFixture();
+ await owner.manager.readTransfer('invitation');await owner.manager.prepareTransfer('cancelTransfer','撤销');
+ const cancel=owner.client.cancelTransfer;
+ owner.client.cancelTransfer=async(...args)=>{
+  const response=await cancel(...args);
+  return {...response,body:{...response.body,initial_result_ref:{...response.body.initial_result_ref,id:'another-offer'}}};
+ };
+ await owner.manager.confirmControl();
+ assert.equal(owner.manager.getSnapshot().notice,'incompatible');assert.equal(owner.manager.getSnapshot().controlAction.receipt,null);
+});
+test('邀请消失时清空旧视图，切换设备时作废未提交的邀请',async()=>{
+ const f=await transferFixture();await f.manager.readTransfer('invitation');
+ f.client.getTransfer=async()=>({status:'404'});await f.manager.readTransfer('invitation');
+ assert.equal(f.manager.getSnapshot().controlOffer,null);assert.equal(f.manager.getSnapshot().notice,'not_found');
+ f.client.listDevices=async()=>({status:'200',body:{data:{catalog_revision:'1',items:[{device_id:'device'},{device_id:'second'}],next_cursor:null}}});
+ await f.manager.refreshDevices();await f.manager.prepareTransfer('offerTransfer','交接',f.target.principal_id,60000);
+ assert.ok(f.manager.getSnapshot().controlAction.prepared);
+ await f.manager.selectDevice('second');await f.manager.confirmControl();
+ assert.equal(f.manager.getSnapshot().controlAction,null);assert.equal(f.sends(),0);
+});
 test('准备不写控制；确认只提交一次，受理、pending、生效与protected分别呈现',async()=>{
  const f=fixture();await f.prepare();assert.equal(f.writes(),0);assert.equal(f.manager.getSnapshot().controlAction.phase,'prepared');
  assert.equal(f.manager.getSnapshot().controlAction.prepared.body.expected_control.version,'9007199254740993');
