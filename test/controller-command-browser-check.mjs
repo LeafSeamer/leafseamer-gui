@@ -46,7 +46,20 @@ try{
     assert.equal(evidence.total,'2');assert.equal(evidence.next_cursor,null);assert.deepEqual(evidence.items.map(item=>item.kind).sort(),['decision','release']);
     const references=[...record.state.completion_evidence_refs,...record.state.resource_evidence_refs];
     for(const item of evidence.items)assert.ok(references.some(ref=>ref.id===item.source_ref.id&&ref.revision===item.source_ref.revision&&ref.digest===item.source_ref.digest));
-    await page.getByText('证据范围 1–2 / 2',{exact:true}).waitFor();assert.equal(await page.locator('summary').count(),2);
+    await page.getByText('证据范围 1–2 / 2',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('region',{name:'关联证据',exact:true}).locator('summary').count(),2);
+    const attempts=page.getByRole('region',{name:'执行尝试',exact:true});
+    assert.equal(record.attempts.length,1);
+    const [attempt]=record.attempts;
+    const detail=attempts.locator('details').filter({has:page.getByText(attempt.attempt_id,{exact:true})});
+    await detail.locator('summary').click();
+    await detail.getByText(attempt.attempt_id,{exact:true}).waitFor();
+    for(const exit of attempt.exits){
+      const outlet=detail.locator('section').filter({has:page.getByRole('heading',{name:'发送出口 · '+exit.exit_ref.id,exact:true})});
+      await outlet.getByText(exit.device_session_id,{exact:true}).waitFor();
+      await outlet.getByText(exit.send_started_at??'未记录发送开始时间',{exact:true}).waitFor();
+      assert.deepEqual(await outlet.locator('li').allTextContents(),exit.protocol_request_ids);
+    }
     checks.push({command_id:record.command_id,revision:record.state.revision,record_digest:record.record_digest,evidence_digest:evidence.page_digest});
   }
   await page.screenshot({path:path.join(output,'desktop.png'),fullPage:true});

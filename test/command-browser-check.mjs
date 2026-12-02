@@ -51,6 +51,7 @@ try {
   assert.equal(await page.getByRole('heading',{name:'命令详情',exact:true}).count(),0);checks.push('真实HTTPS命令查询返回404，不展示旧详情');
   await page.getByLabel('命令标识',{exact:true}).fill(record.command_id);await page.getByRole('button',{name:'查询',exact:true}).click();
   await page.getByText('无可信参考时间',{exact:true}).waitFor();await page.getByText('排队中',{exact:true}).waitFor();checks.push('实际认证后SDK校验合成命令；null时间与排队状态如实展示');
+  await page.getByText('此修订尚无执行尝试记录。',{exact:true}).waitFor();
   await page.getByRole('button',{name:'读取证据',exact:true}).click();await page.getByText('证据范围 1–1 / 2',{exact:true}).waitFor();
   await page.locator('summary').click();await page.getByText('synthetic_invalidation',{exact:false}).waitFor();
   await page.screenshot({path:path.join(output,'desktop.png'),fullPage:true});
@@ -59,6 +60,24 @@ try {
   assert(requests.filter(r=>r.path.endsWith('/evidence')).every(r=>r.query.state_revision==='1'));checks.push('证据明细与固定修订逐页读取');
   await page.getByRole('button',{name:'English',exact:true}).click();await page.getByRole('heading',{name:'Command records',exact:true}).waitFor();
   await page.getByText('No trusted reference time',{exact:true}).waitFor();
+  const attemptId='attempt_test',stamp='2026-10-01T10:12:00.000Z';
+  record.state.phase='awaiting_evidence';record.state.effect_status='possible';record.state.attempt_ids=[attemptId];
+  const exit=(id,time,requests)=>({exit_ref:{...record.state_ref,id},worker_boot_id:'worker_test',
+    ipc_session_id:'ipc_test',device_session_id:'session_'+id,clock_domain_id:'clock_test',
+    descriptor_digest:record.state_ref.digest,send_started_at:time,protocol_request_ids:requests});
+  record.attempts=[{attempt_id:attemptId,ordinal:1,prepared_state_ref:record.state_ref,outcome:'pending',evidence_refs:[],
+    packet_refs:[{packet_id:'packet_test',packet_digest:record.state_ref.digest}],
+    exits:[exit('first_exit',stamp,['request_one','request_two']),exit('second_exit',null,[])]}];
+  await page.getByRole('button',{name:'Look up',exact:true}).click();
+  const attempts=page.getByRole('region',{name:'Execution attempts'});
+  await attempts.locator('summary').click();
+  const first=attempts.locator('section').filter({has:page.getByRole('heading',{name:'Dispatch exit · first_exit',exact:true})});
+  await first.getByText(stamp,{exact:true}).waitFor();
+  assert.deepEqual(await first.locator('li').allTextContents(),['request_one','request_two']);
+  const second=attempts.locator('section').filter({has:page.getByRole('heading',{name:'Dispatch exit · second_exit',exact:true})});
+  await second.getByText('No send start time recorded',{exact:true}).waitFor();
+  await second.getByText('No protocol request IDs recorded',{exact:true}).waitFor();
+  checks.push('同一尝试的两个出口分别呈现协议请求和缺失时间');
   await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'Switch theme',exact:true}).click();
   assert.equal(await page.locator('.app').getAttribute('data-theme'),'dark');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

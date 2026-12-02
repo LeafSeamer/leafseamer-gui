@@ -27,6 +27,28 @@ export function CommandPane({manager, state, copy, language}: {manager: SessionM
         [copy.commandReason, command.state.reason_code ?? copy.none],
       ] as [string, string][]).map(([key, value]) => <div className="fact" key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
       <p className="muted">{copy.commandHistorical}</p>
+      <section className="command-evidence" aria-label={copy.executionAttempts}>
+        <h2>{copy.executionAttempts}</h2>
+        {!command.attempts.length && <p className="muted">{copy.noRecordedAttempts}</p>}
+        {command.attempts.map(attempt => <details key={attempt.attempt_id}>
+          <summary>{copy.attemptNumber} {attempt.ordinal} · {label(attempt.outcome)}</summary>
+          <dl className="facts">
+            <div className="fact"><dt>{copy.attemptId}</dt><dd>{attempt.attempt_id}</dd></div>
+            <div className="fact"><dt>{copy.preparedRevision}</dt><dd>{attempt.prepared_state_ref.revision}</dd></div>
+          </dl>
+          {!attempt.exits.length && <p className="muted">{copy.noRecordedExits}</p>}
+          {attempt.exits.map(exit => <section key={exit.exit_ref.id}>
+            <h3>{copy.attemptExit} · {exit.exit_ref.id}</h3>
+            <dl className="facts">
+              <div className="fact"><dt>{copy.deviceSessionId}</dt><dd>{exit.device_session_id}</dd></div>
+              <div className="fact"><dt>{copy.sendStarted}</dt><dd>{exit.send_started_at ?? copy.sendTimeUnavailable}</dd></div>
+              <div className="fact"><dt>{copy.protocolRequestIds}</dt><dd>{exit.protocol_request_ids.length
+                ? <ul>{exit.protocol_request_ids.map((id,index) => <li key={index}>{id}</li>)}</ul>
+                : copy.noRecordedRequests}</dd></div>
+            </dl>
+          </section>)}
+        </details>)}
+      </section>
       <section className="command-evidence" aria-label={copy.commandEvidence}>
         <div className="heading"><h2>{copy.commandEvidence}</h2><button disabled={state.busy || !state.session?.permissions.includes('command.evidence.read')} onClick={() => void manager.readEvidence()}>{copy.readEvidence}</button></div>
         {!state.session?.permissions.includes('command.evidence.read') && <p className="muted">{copy.evidencePermission}</p>}
