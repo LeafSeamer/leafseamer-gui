@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {contractSelection as selection,prepareDraftChange} from '@leafseamer/sdk';
 import {digestAutomationValue as hash} from '@leafseamer/sdk/automation-program';
 import {createSessionManager,validateSite} from '../src/session.ts';
-import {runSource} from '../src/draft-actions.ts';
+import {publishedStepGroups,runSource} from '../src/draft-actions.ts';
 const uuid=n=>`${n.repeat(8)}-${n.repeat(4)}-4${n.repeat(3)}-8${n.repeat(3)}-${n.repeat(12)}`;
 const site=validateSite({format:'leafseamer.gui.site/2',site_label:'测试',service_id:uuid('1'),database_instance_id:uuid('2'),selection,seamer:{service_label:'Seamer',service_id:uuid('3'),database_instance_id:uuid('4'),base_url:'https://seamer.invalid'}});
 const scope={authority_service_id:site.seamer.service_id,database_instance_id:site.seamer.database_instance_id};
@@ -36,18 +36,30 @@ async function fixture(){
  const manager=createSessionManager(site,client,storage);await manager.login('person','synthetic-password');await manager.readDraft('definition');
  return {manager,remote,calls,data,storage,version,draft,artifact,compiled,run,client,saved:()=>saved,lose:()=>{lose=true;},wrongRevision:()=>{revision='1';}};
 }
+test('已发布步骤保留并行分组、转换身份和阶段顺序',()=>{
+ const action={kind:'action',step_id:'switch',action_binding_id:'scene'};
+ const delay={kind:'delay',step_id:'wait',delay_ms:15};
+ assert.deepEqual(publishedStepGroups({kind:'rule',groups:[{mode:'parallel',steps:[action,delay]}]}),
+  [{kind:'group',index:0,mode:'parallel',steps:[{kind:'action',id:'switch',binding:'scene'},{kind:'delay',id:'wait',delayMs:15}]}]);
+ const branch={transition_id:'show',from_state:'idle',to_state:'live',exit:[delay],transition:[],enter:[action]};
+ const groups=publishedStepGroups({kind:'state_machine',transitions:[branch,{...branch,transition_id:'return',exit:[],enter:[]}]});
+ assert.deepEqual(groups.map(g=>[g.transitionId,g.from,g.to,g.phase,g.steps[0].id]),[
+  ['show','idle','live','exit','wait'],['show','idle','live','enter','switch']]);
+});
 test('从运行核验固定发布原件，不改变用于新建运行的发布选择',async()=>{
  const f=await fixture();
  await f.manager.readRun(f.run.run_id);
  await f.manager.verifyRunPublication();
  let state=f.manager.getSnapshot();
  assert.equal(state.runView.verifiedProgramDigest,f.artifact.program_digest);
+ assert.deepEqual(state.runView.verifiedSteps,[{kind:'group',index:0,mode:'sequence',steps:[{kind:'delay',id:'wait',delayMs:0}]}]);
  assert.equal(state.publicationHistory,null);
  assert.equal(state.publishedVersion,null);
  f.remote.issueToken=async scopes=>({status:scopes.includes('definition.read')?'403':'201'});
  await f.manager.verifyRunPublication();
  state=f.manager.getSnapshot();
  assert.equal(state.runView.verifiedProgramDigest,undefined);
+ assert.equal(state.runView.verifiedSteps,undefined);
  assert.equal(f.calls.filter(call=>call[0]==='artifact').length,1);
  f.remote.issueToken=async()=>({status:'201'});
  for(const patch of [{object_id:'different'},{revision:'2'},{digest:'sha256:'+'0'.repeat(64)},{scope:{...f.run.scope,database_instance_id:'other'}}]){
@@ -57,6 +69,7 @@ test('从运行核验固定发布原件，不改变用于新建运行的发布�
   state=f.manager.getSnapshot();
   assert.equal(state.notice,'incompatible');
   assert.equal(state.runView?.verifiedProgramDigest,undefined);
+  assert.equal(state.runView?.verifiedSteps,undefined);
   assert.equal(state.publicationHistory,null);
  }
  assert.equal(f.calls.some(call=>call[0]==='createRun'),false);

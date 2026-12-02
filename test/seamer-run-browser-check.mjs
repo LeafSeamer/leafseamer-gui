@@ -74,12 +74,39 @@ try{
  await region.getByRole('button',{name:'核验此运行的发布版本'}).click();
  const artifactResponse=await artifactRead;
  assert.equal(artifactResponse.status(),200);
- assert.equal((await programRead).status(),200);
+ const programResponse=await programRead;
+ assert.equal(programResponse.status(),200);
+ const {program}=await programResponse.json();
  const artifact=await artifactResponse.json();
  assert.equal(artifact.manifest_digest,config.run.artifact_ref.digest);
  await region.getByText(artifact.program_digest,{exact:true}).waitFor();
+ const steps=region.locator('details').filter({has:page.getByText('查看此版本定义的步骤',{exact:true})});
+ await steps.locator('summary').click();
+ const definedSteps=program.kind==='rule'?program.groups.flatMap(group=>group.steps):
+  program.transitions.flatMap(t=>[...t.exit,...t.transition,...t.enter]);
+ assert.ok(definedSteps.length>0);
+ assert.deepEqual(await steps.locator('li > code:first-child').allTextContents(),definedSteps.map(step=>step.step_id));
+ await page.setViewportSize({width:390,height:844});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await steps.screenshot({path:path.join(config.output,'run-program-steps-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await region.screenshot({path:path.join(config.output,'verified-run-publication.png')});
  assert.equal(await page.getByRole('button',{name:'从此版本创建未布防运行'}).count(),0);
+
+ const programUrl=versionUrl+'/program';
+ await page.route(programUrl,async route=>{
+  const original=await route.fetch();
+  const compiled=await original.json();
+  compiled.graph_digest='sha256:'+('0'.repeat(64)===compiled.graph_digest.slice(7)?'1':'0').repeat(64);
+  const body=JSON.stringify(compiled);
+  await route.fulfill({status:200,headers:{...original.headers(),'content-length':String(Buffer.byteLength(body))},body});
+ });
+ try{
+  await region.getByRole('button',{name:'核验此运行的发布版本'}).click();
+  await page.getByText('响应或服务身份不兼容，已停止本次读取。',{exact:true}).waitFor();
+  assert.equal(await steps.count(),0);
+  assert.equal(await region.getByText(artifact.program_digest,{exact:true}).count(),0);
+ }finally{await page.unroute(programUrl);}
 
  // Display coverage for a paused state machine in addition to the live disarmed run above.
  const runUrl=config.seamerOrigin+'/api/v1/runs/'+config.run.run_id;
@@ -98,6 +125,7 @@ try{
    throw new Error('Paused view: '+JSON.stringify({notice:await page.getByRole('alert').allTextContents(),errors}),{cause:error});
   });
   await region.getByText('operation.fixture',{exact:true}).waitFor();
+  assert.equal(await steps.count(),0);
   assert.equal(await region.locator('#run-id').inputValue(),config.run.run_id);
   assert.equal(await sequence(region,'最近接收序号').innerText(),'9007199254740993');
   assert.equal(await region.getByText(artifact.program_digest,{exact:true}).count(),0);

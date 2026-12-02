@@ -63,6 +63,20 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
    {view.verifiedProgramDigest&&<dl className="facts">
     <div className="fact"><dt>{copy.verifiedRunProgram}</dt><dd>{view.verifiedProgramDigest}</dd></div>
    </dl>}
+   {view.verifiedSteps&&<details className="run-program-steps" key={view.verifiedProgramDigest}>
+    <summary>{copy.runPublishedSteps}</summary>
+    {view.verifiedSteps.length===0&&<p>{copy.runNoSteps}</p>}
+    {view.verifiedSteps.map(group=>{
+     const List=group.mode==='parallel'?'ul':'ol';
+     const label=group.kind==='group'?copy.ruleGroup+' '+(group.index+1):
+      group.transitionId+' ('+group.from+' → '+group.to+') · '+copy[({exit:'phaseExit',transition:'phaseTransition',enter:'phaseEnter'} as const)[group.phase]];
+     return <div key={group.kind==='group'?group.index:JSON.stringify([group.transitionId,group.phase])}>
+      <h3>{label} · {group.mode==='parallel'?copy.stepsParallel:copy.stepsSequence}</h3>
+      <List>{group.steps.map(step=><li key={step.id}><code>{step.id}</code> · {step.kind==='action'?
+       <>{copy.stepActionBinding} <code>{step.binding}</code></>:<>{copy.delayStep} {step.delayMs} ms</>}</li>)}</List>
+     </div>;
+    })}
+   </details>}
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>
   </div>}

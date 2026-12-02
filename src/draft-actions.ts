@@ -9,7 +9,8 @@ type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';verifiedProgramDigest?:string}>;
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';verifiedProgramDigest?:string;
+ verifiedSteps?:ReturnType<typeof publishedStepGroups>}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
 export type PublishedVersion=Extract<Results['seamer']['publishDefinition'],{status:'201'}>['body'];
@@ -18,6 +19,15 @@ export type PublicationPreparation=Readonly<{definition_id:string;revision:strin
 export type PublicationRejection=Extract<Results['seamer']['publishDefinition'],{status:'422'}>['body'] & PublicationPreparation;
 export type PublicationHistory=Readonly<{definition_id:string;definition_version:string;artifact:Extract<Results['seamer']['getPublishedArtifact'],{status:'200'}>['body'];program:Extract<Results['seamer']['getCompiledProgram'],{status:'200'}>['body'];read_at:string}>;
 export type PublicationProof=Readonly<{ref:PublicationHistory['artifact']['proof_refs'][number];value:Extract<Results['seamer']['getIndependenceProof'],{status:'200'}>['body']}>;
+export function publishedStepGroups(program:PublicationHistory['program']['program']){
+ type Step=Extract<typeof program,{kind:'rule'}>['groups'][number]['steps'][number];
+ const describe=(steps:readonly Step[])=>steps.map(step=>step.kind==='action'?
+  {id:step.step_id,kind:step.kind,binding:step.action_binding_id}:{id:step.step_id,kind:step.kind,delayMs:step.delay_ms});
+ if(program.kind==='rule')return program.groups.map((group,index)=>({kind:'group' as const,index,mode:group.mode,steps:describe(group.steps)}));
+ return program.transitions.flatMap(transition=>(['exit','transition','enter'] as const)
+  .filter(phase=>transition[phase].length>0).map(phase=>({kind:'phase' as const,transitionId:transition.transition_id,
+   from:transition.from_state,to:transition.to_state,phase,mode:'sequence' as const,steps:describe(transition[phase])})));
+}
 export type DraftRecovery=Readonly<{format:'leafseamer.gui.draft-request/1'|'leafseamer.gui.draft-request/2'|'leafseamer.gui.draft-request/3';publication?:PublicationPreparation;run?:RunSource;scope:DraftRecord['scope'];actor:Pick<Session,'issuer_id'|'issuer_epoch'|'principal_id'>;
  request_epoch:string;definition_id:string|null;lookup:Inputs['seamer']['lookupAutomationRequest']['body'];request_digest:string}>;
 const id=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=256&&/^[A-Za-z0-9._:/-]+$/.test(v);
@@ -268,7 +278,7 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
    const ref=record.artifact_ref;
    if(!sameScope(ref.scope)||ref.kind!=='artifact'||ref.revision!=='1'||
       ref.object_id!==history.artifact.artifact_id||ref.digest!==history.artifact.manifest_digest)return fail('incompatible');
-   publish({runView:{...view,verifiedProgramDigest:history.artifact.program_digest},activationSlot:current.activationSlot});
+   publish({runView:{...view,verifiedProgramDigest:history.artifact.program_digest,verifiedSteps:publishedStepGroups(history.program.program)},activationSlot:current.activationSlot});
   });},
   readPublicationProof(proofId:string){return action(async alive=>{
    publish({publicationProof:null});const history=state().publicationHistory,ref=history?.artifact.proof_refs.find(value=>value.id===proofId);if(!history||!ref)return fail('stale');
