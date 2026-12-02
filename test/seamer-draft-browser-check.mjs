@@ -28,6 +28,57 @@ try{
   await page.getByRole('button',{name:'新建草稿',exact:true}).click();
   checks.push('重启后的Seamer读回原草稿');
  }
+ if(draftOnly){
+  const policy=config.content.policy_ref;
+  for(const kind of ['rule','state_machine']){
+   const name='表单新建 '+kind;
+   await page.getByLabel('名称',{exact:true}).fill(name);
+   await page.getByLabel('程序类型',{exact:true}).selectOption(kind);
+   await page.getByLabel('策略标识',{exact:true}).fill(policy.object_id);
+   await page.getByLabel('策略修订',{exact:true}).fill(policy.revision);
+   await page.getByLabel('策略摘要',{exact:true}).fill(policy.digest);
+   await page.getByLabel('触发事件绑定标识',{exact:true}).fill('fixture-event');
+   if(kind==='state_machine'){
+    await page.getByLabel('初始状态',{exact:true}).fill('ready');
+    await page.getByLabel('目标状态',{exact:true}).fill('running');
+    await page.getByRole('button',{name:'English',exact:true}).click();
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.getByLabel('Program type',{exact:true}).inputValue(),kind);
+    assert.equal(await page.getByLabel('Initial state',{exact:true}).inputValue(),'ready');
+    const form=page.getByRole('group',{name:'Start from a program type'});
+    await form.scrollIntoViewIfNeeded();
+    const bounds=await form.boundingBox();
+    assert.ok(bounds&&bounds.x>=0&&bounds.x+bounds.width<=391);
+    await page.screenshot({path:path.join(config.output,'new-state-machine-mobile.png')});
+    await page.setViewportSize({width:1440,height:1000});
+    await page.getByRole('button',{name:'简体中文',exact:true}).click();
+   }
+   await page.getByRole('button',{name:'填入草稿内容'}).click();
+   const document=page.getByLabel('定义内容文档',{exact:true});
+   const content=JSON.parse(await document.inputValue());
+   assert.deepEqual(content.policy_ref,policy);assert.deepEqual(content.selections,[]);
+   assert.equal(content.program.kind,kind);
+   if(kind==='rule')assert.equal(content.program.trigger_binding_id,'fixture-event');
+   else{
+    assert.deepEqual(content.program.states,['ready','running']);
+    assert.equal(content.program.initial_state,'ready');
+    assert.equal(content.program.transitions[0].trigger_binding_id,'fixture-event');
+   }
+   await document.fill(JSON.stringify(content));
+   assert.equal(await page.getByRole('button',{name:'填入草稿内容'}).count(),0);
+   await page.getByRole('button',{name:'创建草稿',exact:true}).click();
+   await page.getByRole('heading',{name:'草稿信息',exact:true}).waitFor();
+   const id=await page.locator('.fact').filter({has:page.getByText('定义标识',{exact:true})}).locator('dd').innerText();
+   await page.getByRole('button',{name:'新建草稿',exact:true}).click();
+   await page.locator('#definition-id').fill(id);
+   await page.locator('form').filter({has:page.locator('#definition-id')}).getByRole('button',{name:'查询',exact:true}).click();
+   await page.getByText(id,{exact:true}).waitFor();
+   assert.deepEqual(JSON.parse(await document.inputValue()),content);
+   assert.equal(await page.getByLabel('名称',{exact:true}).inputValue(),name);
+   await page.getByRole('button',{name:'新建草稿',exact:true}).click();
+  }
+  checks.push('规则及状态机表单创建后从实际 Seamer 按定义标识读回');
+ }
  async function create(name){await page.getByLabel('名称',{exact:true}).fill(name);await page.getByLabel('描述',{exact:true}).fill('浏览器合成草稿');await page.getByLabel('定义内容文档',{exact:true}).fill(JSON.stringify(config.content,null,2));await page.getByRole('button',{name:'创建草稿',exact:true}).click();}
  await create('浏览器草稿');await page.getByRole('heading',{name:'草稿信息',exact:true}).waitFor();
  await page.getByLabel('名称',{exact:true}).fill('浏览器改名');await page.getByRole('button',{name:'保存名称与描述',exact:true}).click();

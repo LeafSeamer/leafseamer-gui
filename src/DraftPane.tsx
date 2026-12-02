@@ -1,5 +1,6 @@
 import {PublicationPreparation,PublicationPane} from './PublicationPane.tsx';
 import {BindingPane} from './BindingPane.tsx';
+import {NewProgramForm} from './NewProgramForm.tsx';
 import {BindingSelectionEditor} from './BindingSelectionEditor.tsx';
 import {StepEditor} from './StepEditor.tsx';
 import {ActionParameterEditor} from './ActionParameterEditor.tsx';
@@ -91,6 +92,7 @@ function DraftEditor({site,manager,state,copy}:{site:Site;manager:SessionManager
   </form>
  </section><section>
   <h2>{copy.draftContent}</h2><p className="muted">{copy.draftContentHint}</p>
+  {!draft&&site.seamer&&<NewProgramForm site={site.seamer} copy={copy} disabled={disabled} text={content} onChange={setContent}/>}
   <label className="draft-import">{copy.importDraft}<input type="file" accept=".json,application/json" disabled={disabled} onChange={async e=>{
    const file=e.target.files?.[0];e.target.value='';if(!file)return;
    try{if(file.size>4194304)throw new Error('size');const text=await file.text();setContent(text);setFileError(false);}catch{setFileError(true);}

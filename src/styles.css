@@ -35,3 +35,5 @@
 .status-projection .actions{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
 .source-status-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;padding:0;list-style:none}
 .source-status-list>li{padding:14px;border:1px solid var(--line);border-radius:4px;overflow-wrap:anywhere}
+
+.new-program-fields{display:grid;gap:10px;min-width:0;margin:0 0 16px;padding:16px;border:1px solid var(--line);border-radius:4px}.new-program-fields button{justify-self:start}

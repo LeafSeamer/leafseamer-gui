@@ -1,6 +1,9 @@
 export const translations = {
   zh: {
     ruleSettings:'规则设置',
+    newProgram:'从程序类型新建',programType:'程序类型',ruleType:'规则',machineType:'状态机',policyId:'策略标识',policyRevision:'策略修订',
+    policyDigest:'策略摘要',newTriggerId:'触发事件绑定标识',newTargetState:'目标状态',fillProgram:'填入草稿内容',
+    newRuleHint:'规则从一个 0 毫秒延迟步骤开始。填入后可编辑步骤并选择绑定。',newMachineHint:'状态机从一条由初始状态到目标状态的转换开始。填入后可编辑转换并选择绑定。',
     capacity:'服务容量已达上限。容量恢复后可重新发起。',
     draftConflictContent:'草稿内容修订冲突', draftConflictMetadata:'草稿元数据修订冲突',
     draftConflictHint:'已暂停保存。对照编辑所用的基准、本地修改和服务端当前版本。确认采用当前修订后，再手动保存。',
@@ -64,6 +67,9 @@ recovery_cleanup:"原结果已确认，但本页查原身份未能清理；保�
     logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
   en: {
     ruleSettings:'Rule settings',
+    newProgram:'Start from a program type',programType:'Program type',ruleType:'Rule',machineType:'State machine',policyId:'Policy ID',policyRevision:'Policy revision',
+    policyDigest:'Policy digest',newTriggerId:'Trigger event binding ID',newTargetState:'Target state',fillProgram:'Fill draft content',
+    newRuleHint:'The rule starts with a zero-millisecond delay. Edit steps and select bindings after filling the draft.',newMachineHint:'The state machine starts with one transition from the initial state to the target state. Edit transitions and select bindings after filling the draft.',
     capacity:'The service is at capacity. Submit again when capacity becomes available.',
     draftConflictContent:'Draft content revision conflict', draftConflictMetadata:'Draft metadata revision conflict',
     draftConflictHint:'Saving is paused. Compare your editing baseline, local changes, and the current version on the service. Adopt the current revision before saving again.',
