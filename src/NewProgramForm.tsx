@@ -3,6 +3,7 @@ import {validateAutomationModel} from '@leafseamer/sdk/automation-program';
 import type {DraftContent} from './binding-selection.ts';
 import type {Copy} from './i18n.ts';
 import type {SeamerSite} from './site.ts';
+import {initialRuleGroup} from './program-switch.ts';
 
 export function NewProgramForm({site,copy,disabled,text,onChange}:{
  site:SeamerSite;copy:Copy;disabled:boolean;text:string;onChange:(value:string)=>void;
@@ -15,8 +16,7 @@ export function NewProgramForm({site,copy,disabled,text,onChange}:{
  function prepare(){
   const condition={kind:'literal',value:true} as const;
   const program:DraftContent['program']=kind==='rule'
-   ?{kind,trigger_binding_id:trigger,condition,groups:[{mode:'sequence',steps:[{kind:'delay',step_id:'delay',depends_on:[],
-      required:true,failure_policy:'stop',delay_ms:0,max_lateness_ms:100}]}]}
+   ?{kind,trigger_binding_id:trigger,condition,groups:[initialRuleGroup()]}
    :{kind,states:[...new Set([initial,destination])],initial_state:initial,transitions:[{transition_id:'start',
       from_state:initial,to_state:destination,priority:0,trigger_binding_id:trigger,condition,exit:[],transition:[],enter:[]}]};
   const content:DraftContent={program,selections:[],policy_ref:{kind:'policy',

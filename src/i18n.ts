@@ -1,6 +1,12 @@
 export const translations = {
   zh: {
     ruleSettings:'规则设置',
+    switchProgram:'切换程序类型',switchToMachine:'规则将成为单状态状态机。原事件和条件触发返回本状态的转换。顺序步骤按原顺序进入转换阶段。',
+    switchToRule:'规则沿用所选转换的事件和条件。退出、转换、进入阶段按顺序执行。状态限制、优先级及其他转换将移除。',
+    switchTransition:'用于生成规则的转换',switchPickTransition:'选择转换',switchSteps:'目标程序的步骤',switchKeepSteps:'保留可映射的步骤',switchResetSteps:'清除原步骤并从初始结构开始',
+    switchDelayHint:'目标规则没有保留步骤时，将从一个 0 毫秒延迟开始。',previewSwitch:'预览类型切换',switchPreview:'切换后的草稿内容',
+    applySwitch:'将切换应用到文档',cancelSwitch:'取消类型切换',switchStale:'文档已更改。关闭后可从当前文档重新切换。',
+    switchStructure:'目标类型无法保留当前结构。可先调整步骤，或明确选择清除原步骤。',
     newProgram:'从程序类型新建',programType:'程序类型',ruleType:'规则',machineType:'状态机',policyId:'策略标识',policyRevision:'策略修订',
     policyDigest:'策略摘要',newTriggerId:'触发事件绑定标识',newTargetState:'目标状态',fillProgram:'填入草稿内容',
     newRuleHint:'规则从一个 0 毫秒延迟步骤开始。填入后可编辑步骤并选择绑定。',newMachineHint:'状态机从一条由初始状态到目标状态的转换开始。填入后可编辑转换并选择绑定。',
@@ -67,6 +73,12 @@ recovery_cleanup:"原结果已确认，但本页查原身份未能清理；保�
     logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
   en: {
     ruleSettings:'Rule settings',
+    switchProgram:'Switch program type',switchToMachine:'The rule becomes a single-state machine. Its event and condition trigger a self-transition. Sequential steps keep their order in the transition phase.',
+    switchToRule:'The rule uses the selected transition’s event and condition. Exit, transition and entry steps run in order. State restrictions, priorities and other transitions are removed.',
+    switchTransition:'Transition to use for the rule',switchPickTransition:'Select a transition',switchSteps:'Steps in the target program',switchKeepSteps:'Keep compatible steps',switchResetSteps:'Clear existing steps and start from the initial structure',
+    switchDelayHint:'A rule without retained steps starts with a zero-millisecond delay.',previewSwitch:'Preview type change',switchPreview:'Draft after type change',
+    applySwitch:'Apply type change to document',cancelSwitch:'Cancel type change',switchStale:'The document changed. Close this form and reopen it to use the current document.',
+    switchStructure:'The target type cannot retain this structure. Edit the steps first or explicitly choose to clear them.',
     newProgram:'Start from a program type',programType:'Program type',ruleType:'Rule',machineType:'State machine',policyId:'Policy ID',policyRevision:'Policy revision',
     policyDigest:'Policy digest',newTriggerId:'Trigger event binding ID',newTargetState:'Target state',fillProgram:'Fill draft content',
     newRuleHint:'The rule starts with a zero-millisecond delay. Edit steps and select bindings after filling the draft.',newMachineHint:'The state machine starts with one transition from the initial state to the target state. Edit transitions and select bindings after filling the draft.',

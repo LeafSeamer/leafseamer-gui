@@ -75,9 +75,37 @@ try{
    await page.getByText(id,{exact:true}).waitFor();
    assert.deepEqual(JSON.parse(await document.inputValue()),content);
    assert.equal(await page.getByLabel('名称',{exact:true}).inputValue(),name);
+   const original=await document.inputValue();
+   const openSwitch=()=>page.getByRole('button',{name:'切换程序类型',exact:true}).click();
+   const preview=()=>page.getByRole('button',{name:'预览类型切换',exact:true}).click();
+   const cancel=()=>page.getByRole('button',{name:'取消类型切换',exact:true}).click();
+   const apply=page.getByRole('button',{name:'将切换应用到文档',exact:true});
+   const writes=()=>requests.filter(r=>r.method!=='GET'&&r.url.includes('/definitions/'+id+'/draft')).length;
+   const initialWrites=writes();
+   await openSwitch();await preview();
+   await cancel();assert.equal(await document.inputValue(),original);
+   await openSwitch();await preview();
+   await document.fill(JSON.stringify(content));
+   assert.equal(await apply.isDisabled(),true);
+   await cancel();
+   await openSwitch();await preview();
+   const converted=JSON.parse(await page.getByLabel('切换后的草稿内容',{exact:true}).inputValue());
+   assert.equal(converted.program.kind,kind==='rule'?'state_machine':'rule');
+   assert.deepEqual(converted.policy_ref,content.policy_ref);assert.deepEqual(converted.selections,content.selections);
+   await apply.click();assert.deepEqual(JSON.parse(await document.inputValue()),converted);
+   assert.equal(writes(),initialWrites);
+   await page.getByRole('button',{name:'保存定义内容',exact:true}).click();
+   await page.waitForFunction(()=>[...window.document.querySelectorAll('.fact')].some(e=>e.textContent==='内容修订2'));
+   await page.getByRole('button',{name:'新建草稿',exact:true}).click();
+   await page.locator('form').filter({has:page.locator('#definition-id')}).getByRole('button',{name:'查询',exact:true}).click();
+   await page.getByText(id,{exact:true}).waitFor();
+   assert.deepEqual(JSON.parse(await document.inputValue()),converted);
+   assert.equal(await page.getByLabel('名称',{exact:true}).inputValue(),name);
+   await page.getByText('信息修订',{exact:true}).locator('..').getByText('1',{exact:true}).waitFor();
    await page.getByRole('button',{name:'新建草稿',exact:true}).click();
   }
   checks.push('规则及状态机表单创建后从实际 Seamer 按定义标识读回');
+  checks.push('两种已存程序双向切换，取消和失效预览均未保存，显式保存后仅内容修订增加');
  }
  async function create(name){await page.getByLabel('名称',{exact:true}).fill(name);await page.getByLabel('描述',{exact:true}).fill('浏览器合成草稿');await page.getByLabel('定义内容文档',{exact:true}).fill(JSON.stringify(config.content,null,2));await page.getByRole('button',{name:'创建草稿',exact:true}).click();}
  await create('浏览器草稿');await page.getByRole('heading',{name:'草稿信息',exact:true}).waitFor();

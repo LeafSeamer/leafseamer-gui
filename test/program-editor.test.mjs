@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {editProgram,applyProgramPreview} from '../src/program-editor.ts';
+import {switchDraftProgram} from '../src/program-switch.ts';
 import {conditionSources} from '../src/condition-editor.ts';
 import {source,ref,step,delay,input,reference} from '../../leafseamer/test/automation-program-fixture.mjs';
 import {compileProgram} from '../../leafseamer/dist/automation-compiler.mjs';
@@ -13,6 +14,39 @@ function fixture(){
 }
 const transition=(id,extra={})=>({transition_id:id,from_state:'idle',to_state:'running',priority:0,trigger_binding_id:'trigger',condition:{kind:'literal',value:true},exit:[],transition:[],enter:[],...extra});
 const machine=f=>{f.content.program={kind:'state_machine',states:['idle','running'],initial_state:'idle',transitions:[transition('start',{exit:[step('first')],enter:[step('second')]})]};return f;};
+test('程序类型双向切换复用原触发器、条件和依赖，保留策略与选择，并经编译器检查',()=>{
+ const f=fixture(),rule=f.content.program;
+ rule.groups=[{mode:'sequence',steps:[delay('wait')]},{mode:'sequence',steps:[{...step('after'),depends_on:['wait']}]}];
+ const converted=JSON.parse(switchDraftProgram(f.text(),f.state,'',true)),t=converted.program.transitions[0];
+ assert.deepEqual(t.transition,rule.groups.flatMap(group=>group.steps));
+ assert.deepEqual(t.condition,rule.condition);assert.equal(t.trigger_binding_id,rule.trigger_binding_id);
+ assert.deepEqual(converted.policy_ref,f.content.policy_ref);assert.deepEqual(converted.selections,f.content.selections);
+ compileProgram({...f.model,program:converted.program});
+ const back=JSON.parse(switchDraftProgram(JSON.stringify(converted),f.state,t.transition_id,true));
+ assert.deepEqual(back.program.groups[0].steps,t.transition);compileProgram({...f.model,program:back.program});
+});
+test('类型切换拒绝隐式串行化并行组与升级可选步骤，只有明确清除才移除步骤',()=>{
+ const f=fixture(),p=f.content.program;
+ for(const group of [{mode:'parallel',steps:[step('left'),step('right')]},
+  {mode:'sequence',steps:[{...step('optional'),required:false,failure_policy:'continue_if_independent'}]}]){
+  p.groups=[group];const text=f.text();
+  assert.throws(()=>switchDraftProgram(text,f.state,'',true),{code:'stepEditInvalid'});
+  assert.deepEqual(JSON.parse(switchDraftProgram(text,f.state,'',false)).program.transitions[0].transition,[]);
+  assert.equal(f.text(),text);
+ }
+});
+test('多转换状态机仅映射明确选中的转换，拒绝历史、冲突、恢复中的草稿',()=>{
+ const f=machine(fixture()),p=f.content.program;p.transitions.push(transition('other'));
+ assert.throws(()=>switchDraftProgram(f.text(),f.state,'',true),{code:'stepEditInvalid'});
+ const result=JSON.parse(switchDraftProgram(f.text(),f.state,'start',true));
+ assert.deepEqual(result.program.groups.map(g=>g.steps.map(s=>s.step_id)),[['first'],['second']]);
+ const empty=JSON.parse(switchDraftProgram(f.text(),f.state,'other',true));assert.equal(empty.program.groups[0].steps[0].delay_ms,0);
+ for(const field of ['draftHistorical','draftConflict','draftRecovery','bindingPreparation','bindingRecovery','busy']){
+  assert.throws(()=>switchDraftProgram(f.text(),{...f.state,[field]:true},'start',true),{code:'stepEditStale'});
+ }
+ p.transitions.push({...transition('start'),priority:1});
+ assert.throws(()=>switchDraftProgram(f.text(),f.state,'start',true),{code:'stepEditInvalid'});
+});
 function addInput(f,value,selected=true){
  const selection={kind:'input',binding_id:value.binding_id,content_ref:ref};
  f.state.bindingApproval.bundle.bindings.push({...selection,value});
