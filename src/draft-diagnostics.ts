@@ -9,9 +9,26 @@ import type {Snapshot} from './session.ts';
 import type {SeamerSite} from './site.ts';
 
 type Code='diagDocument'|'diagPolicy'|'diagSelection'|'diagApproval'|'diagTrigger'|'diagProjection'|
- 'diagState'|'diagDuplicate'|'diagDependency'|'diagResultSchema'|'diagStepPolicy'|'diagCondition'|'diagParameter'|'diagFootprint'|'diagBudget';
+ 'diagState'|'diagDuplicate'|'diagDependency'|'diagResultSchema'|'diagStepPolicy'|'diagCondition'|'diagParameter'|'diagFootprint'|'diagBudget'|'parallelResourceConflict';
 type Issue={code:Code;path:string};
 type Position=ReturnType<typeof stepPositions>[number];
+type Projection=Extract<ApprovedBinding,{kind:'input'}>['value']['projections'][number];
+
+// 记录整组已访问的资源及其父路径，按路径段判断重叠，避免逐对比较所有步骤。
+class ResourcePaths{
+ private exact=new Set<string>();
+ private parents=new Set<string>();
+ add(path:string){
+  if(this.exact.has(path))return;
+  this.exact.add(path);
+  for(let i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))this.parents.add(path.slice(0,i));
+ }
+ overlaps(path:string){
+  if(this.exact.has(path)||this.parents.has(path))return true;
+  for(let i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))if(this.exact.has(path.slice(0,i)))return true;
+  return false;
+ }
+}
 export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
  const errors:Issue[]=[],pending:Issue[]=[];
  let total=0;
@@ -28,12 +45,12 @@ export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
   report('diagPolicy','/policy_ref/scope');
  const selected=new Map(selections.map(s=>[s.binding_id,s]));
  const approved=new Map(approvedBindings(state).map(b=>[b.binding_id,b]));
- const exact=new Map<string,ApprovedBinding>(),projections=new Map<string,Map<string,TypeSpec>>(),slots=new Map<string,Map<string,TypeSpec>>();
+ const exact=new Map<string,ApprovedBinding>(),projections=new Map<string,Map<string,Projection>>(),slots=new Map<string,Map<string,TypeSpec>>();
  selections.forEach((s,i)=>{
   const binding=approved.get(s.binding_id);
   if(!binding||!sameSelection(binding,s)){report('diagApproval','/selections/'+i);return;}
   exact.set(s.binding_id,binding);
-  if(binding.kind==='input')projections.set(s.binding_id,new Map(binding.value.projections.map(p=>[p.pointer,p.value_type])));
+  if(binding.kind==='input')projections.set(s.binding_id,new Map(binding.value.projections.map(p=>[p.pointer,p])));
   else{
    slots.set(s.binding_id,new Map(binding.value.parameter_slots.map(p=>[p.pointer,p.value_type])));
    if(!binding.value.footprint.complete)report('diagFootprint','/selections/'+i);
@@ -64,21 +81,22 @@ export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
   const producer=nodes.get(id);
   if(!consumer||!producer||producer.branch!==consumer.branch||producer.rank>=consumer.rank)report('diagDependency',path);
  }
- function resolve(ref:Reference,path:string,consumer?:Position){
+ function resolve(ref:Reference,path:string,consumer?:Position,reads?:Set<string>){
   const source=binding(ref.binding_id,'input',path+'/binding_id');
   if(ref.source==='step_result'&&!consumer)report('diagDependency',path);
   if(source?.kind!=='input')return;
-  const type=projections.get(ref.binding_id)?.get(ref.pointer);
-  if(source.value.source!==ref.source||!type){report('diagProjection',path);return;}
+  const projection=projections.get(ref.binding_id)?.get(ref.pointer);
+  if(source.value.source!==ref.source||!projection){report('diagProjection',path);return;}
+  if(reads)for(const path of projection.reads)reads.add(path);
   if(ref.source==='step_result'&&consumer){
    const id=source.value.producer_step_id;
    if(!id||nodes.get(id)?.step.kind!=='action')report('diagDependency',path);
    else earlier(id,consumer,path);
   }
-  return type;
+  return projection.value_type;
  }
- function condition(value:Condition,path:string,consumer?:Position){
-  try{checkConditionTypes(value,(ref,relative)=>resolve(ref,path+relative,consumer));}
+ function condition(value:Condition,path:string,consumer?:Position,reads?:Set<string>){
+  try{checkConditionTypes(value,(ref,relative)=>resolve(ref,path+relative,consumer,reads));}
   catch{report('diagCondition',path);}
  }
  function trigger(id:string,value:Condition,path:string){
@@ -88,6 +106,18 @@ export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
  }
  const parallel=program.kind==='rule'&&program.groups.some(g=>g.mode==='parallel');
  const parallelGroups=new Set<string>();
+ const previous=new Map<string,{writes:ResourcePaths;all:ResourcePaths}>();
+ const aliases=new Map(state.bindingApproval?.bundle.alias_table?.entries.map(entry=>[entry.logical,entry.physical]));
+ function physical(path:string){
+  let end=path.length;
+  while(end>=0){
+   const target=aliases.get(path.slice(0,end));
+   if(target!==undefined)return target+path.slice(end);
+   if(end===0)break;
+   end=path.lastIndexOf('/',end-1);
+  }
+  return path;
+ }
  if(program.kind==='rule'){
   trigger(program.trigger_binding_id,program.condition,'/program');
   program.groups.forEach((g,i)=>{if(g.mode==='parallel')parallelGroups.add('/program/groups/'+i+'/steps');});
@@ -108,8 +138,9 @@ export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
   if((program.kind==='state_machine'||parallel||s.required)&&s.failure_policy!=='stop')report('diagStepPolicy',path+'/failure_policy');
   s.depends_on.forEach((id,i)=>earlier(id,n,path+'/depends_on/'+i));
   if(s.kind!=='action')continue;
-  binding(s.action_binding_id,'action',path+'/action_binding_id');
-  condition(s.guard,path+'/guard',n);
+  const action=binding(s.action_binding_id,'action',path+'/action_binding_id');
+  const reads=parallelGroups.has(n.path)&&action?.kind==='action'?new Set(action.value.footprint.reads):undefined;
+  condition(s.guard,path+'/guard',n,reads);
   const parameters=slots.get(s.action_binding_id),targets=new Set(s.parameter_bindings.map(p=>p.target_pointer)),seen=new Set<string>();
   s.parameter_bindings.forEach((p,i)=>{
    const here=path+'/parameter_bindings/'+i,target=p.target_pointer;
@@ -124,10 +155,21 @@ export function diagnoseDraft(text:string,state:Snapshot,site:SeamerSite){
    const expected=parameters?.get(target);
    if(parameters&&!expected)report('diagParameter',here+'/target_pointer');
    if(p.value.kind==='ref'){
-    const actual=resolve(p.value,here+'/value',n);
+    const actual=resolve(p.value,here+'/value',n,reads);
     if(expected&&actual&&!sameType(actual,expected))report('diagParameter',here+'/value');
    }else if(expected&&!literalMatches(p.value.value,expected))report('diagParameter',here+'/value');
   });
+  if(reads&&action?.kind==='action'){
+   const footprint=action.value.footprint;
+   const writes=[...footprint.writes,...footprint.failure_writes,...footprint.resources].map(physical);
+   const all=[...writes,...[...reads,...footprint.preconditions,...footprint.target_constraints].map(physical)];
+   const group=previous.get(n.path)??{writes:new ResourcePaths(),all:new ResourcePaths()};
+   if(writes.some(resource=>group.all.overlaps(resource))||all.some(resource=>group.writes.overlaps(resource)))
+    report('parallelResourceConflict',path);
+   for(const resource of all)group.all.add(resource);
+   for(const resource of writes)group.writes.add(resource);
+   previous.set(n.path,group);
+  }
  }
  return {issues:[...errors,...pending].slice(0,64),total};
 }

@@ -4,7 +4,7 @@ import {editProgram,applyProgramPreview} from '../src/program-editor.ts';
 import {switchDraftProgram} from '../src/program-switch.ts';
 import {diagnoseDraft} from '../src/draft-diagnostics.ts';
 import {conditionSources} from '../src/condition-editor.ts';
-import {source,ref,step,delay,input,reference} from '../../leafseamer/test/automation-program-fixture.mjs';
+import {source,ref,step,delay,input,reference,action,digest} from '../../leafseamer/test/automation-program-fixture.mjs';
 import {compileProgram} from '../../leafseamer/dist/automation-compiler.mjs';
 
 function fixture(){
@@ -16,6 +16,34 @@ function fixture(){
 const transition=(id,extra={})=>({transition_id:id,from_state:'idle',to_state:'running',priority:0,trigger_binding_id:'trigger',condition:{kind:'literal',value:true},exit:[],transition:[],enter:[],...extra});
 const machine=f=>{f.content.program={kind:'state_machine',states:['idle','running'],initial_state:'idle',transitions:[transition('start',{exit:[step('first')],enter:[step('second')]})]};return f;};
 const site={service_id:'seamer',database_instance_id:'db'};
+test('并行资源诊断与编译器一致，覆盖别名、父子路径及表达式读取',()=>{
+ const f=fixture(),group=f.model.program.groups[0],second=action('reader');
+ const aliases=[{logical:'logical',physical:'device'}];
+ f.model.alias_table={ref:{...ref,digest:digest(aliases)},entries:aliases};
+ f.state.bindingApproval.bundle.alias_table=f.model.alias_table;
+ f.model.action_bindings.push(second);
+ const selection={kind:'action',binding_id:second.binding_id,content_ref:ref};
+ f.state.bindingApproval.bundle.bindings.push({...selection,value:second});f.content.selections.push(selection);
+ const writer=f.model.action_bindings[0].footprint,reader=second.footprint;
+ group.mode='parallel';group.steps[1].action_binding_id=second.binding_id;
+ function check(conflict){
+  const result=diagnoseDraft(f.text(),f.state,site);
+  assert.deepEqual(result.issues,conflict?[{code:'parallelResourceConflict',path:'/program/groups/0/steps/1'}]:[]);
+  if(conflict)assert.throws(()=>compileProgram(f.model),{code:'parallel_resource_conflict'});
+  else compileProgram(f.model);
+ }
+ writer.failure_writes=['logical/channel'];reader.preconditions=['device/channel/left'];check(true);
+ reader.preconditions=['device/channel2'];check(false);
+ f.model.input_bindings[0].projections[0].reads=['device'];
+ group.steps[1].guard={kind:'exists',value:reference()};check(true);
+ group.steps[1].guard={kind:'literal',value:true};
+ group.steps[1].parameter_bindings=[{target_pointer:'/value',value:reference()}];check(true);
+ group.steps[1].parameter_bindings=[];writer.failure_writes=[];writer.reads=['logical/channel'];
+ reader.resources=['device'];check(true);reader.resources=[];reader.reads=['device'];check(false);
+ reader.resources=['device'];group.mode='sequence';check(false);
+ group.mode='parallel';
+ assert.ok(diagnoseDraft(f.text(),{...f.state,bindingHistorical:true},site).issues.every(issue=>issue.code==='diagApproval'));
+});
 test('草稿诊断定位字段及步骤结果依赖，修正后编译同一程序',()=>{
  const f=machine(fixture()),p=f.content.program,t=p.transitions[0];
  const diagnose=()=>diagnoseDraft(f.text(),f.state,site);

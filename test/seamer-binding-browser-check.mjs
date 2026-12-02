@@ -34,6 +34,17 @@ try{
  await editor.locator(`[data-choice-id="${observation.binding_id}"]`).getByRole('button',{name:'准备替换引用',exact:true}).click();await editor.getByRole('button',{name:'确认替换引用',exact:true}).click();selected=JSON.parse(await document.inputValue());assert.deepEqual(selected.selections.find(s=>s.binding_id===observation.binding_id).content_ref,observation.content_ref);assert.equal(requests.length,beforeSelection);
  assert.equal(await page.getByRole('button',{name:'准备发布',exact:true}).isDisabled(),true);
  const parametersPane=page.locator('.action-parameter-editor'),boundAction=bindings.find(b=>b.kind==='action'),stepPath='/program/groups/0/steps/0';
+ const diagnostic=page.locator('details').filter({has:page.locator('summary',{hasText:'草稿语义诊断'})});
+ const originalDocument=await document.inputValue(),parallelDraft=JSON.parse(originalDocument);
+ const parallelStep={...parallelDraft.program.groups[0].steps[0],action_binding_id:boundAction.binding_id,depends_on:[],required:true,failure_policy:'stop'};
+ parallelDraft.program.groups=[{mode:'parallel',steps:[parallelStep,{...parallelStep,step_id:'second-parallel-action'}]}];
+ await document.fill(JSON.stringify(parallelDraft));await diagnostic.locator('summary').click();
+ const conflict=diagnostic.getByRole('listitem').filter({hasText:'并行步骤访问了冲突的资源'});
+ await conflict.waitFor();assert.equal(await conflict.locator('code').innerText(),'/program/groups/0/steps/1');
+ parallelDraft.program.groups[0].mode='sequence';await document.fill(JSON.stringify(parallelDraft));
+ await conflict.waitFor({state:'detached'});await diagnostic.locator('summary').click();
+ await document.fill(originalDocument);assert.equal(requests.length,beforeSelection);
+ checks.push('已批准动作并行使用冲突资源时定位到第二步，改为顺序后诊断消失且无写请求');
  await parametersPane.locator('#action-step').selectOption(stepPath);await parametersPane.locator('#step-action-binding').selectOption(boundAction.binding_id);await parametersPane.locator('#step-parameters').fill('{"value":7}');
  await parametersPane.locator('#parameter-target').selectOption('/value');const projectionId=JSON.stringify([observation.binding_id,'/value']),integerId=JSON.stringify([observation.binding_id,'/sample_sequence']);
  assert.equal(await parametersPane.locator('#parameter-projection option').evaluateAll((options,id)=>options.find(o=>o.value===id)?.disabled,integerId),true);
