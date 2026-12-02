@@ -41,3 +41,33 @@ test('导出的请求固定差异、基准修订和选择顺序，移除需单�
   context:{context_id:context,idempotency_key:key},diff_ref:review.ref,expected_revision:null,selected:[0,1],confirm_removals:true}}));
  assert.equal(JSON.parse(prepareDisplayRequest(review,new Set([0]),true,context,key)).request.confirm_removals,false);
 });
+
+test('回退差异绑定两份草稿修订，保留冲突行并只导出明确确认的选择',async()=>{
+ const {packet,site}=response(),{body,ref}=packet.result;
+ body.format='leafseamer.display-rollback-diff/1';
+ delete body.empty_source;
+ body.base_draft_ref={...ref,id:body.schedule_id,revision:'4'};
+ body.applied_draft_ref={...body.base_draft_ref,revision:'2'};
+ function row(change,title){
+  return {mode:'display_only',logical_item_id:change.logical_item_id,source_record_key:change.source_record_key,
+   source_id:body.source_ref.id,import_id:randomUUID(),title,display_time:null};
+ }
+ const [conflict,remove]=body.changes;
+ Object.assign(conflict,{kind:'conflict',before:row(conflict,'人工编辑'),expected:row(conflict,'导入版本'),after:null});
+ remove.before=row(remove,'待移除');
+ async function read(){ref.digest=digest(body);return readReview(file(packet),site);}
+ const review=await read(),context=randomUUID(),key=randomUUID();
+ for(const indexes of [[0],[0,1]])assert.throws(()=>prepareDisplayRequest(review,new Set(indexes),true,context,key));
+ assert.throws(()=>prepareDisplayRequest(review,new Set([1]),false,context,key));
+ const request=JSON.parse(prepareDisplayRequest(review,new Set([1]),true,context,key));
+ assert.equal(request.operation,'apply-display-rollback');
+ assert.deepEqual(request.request,{context:{context_id:context,idempotency_key:key},schedule_id:body.schedule_id,
+  definition_id:body.definition_id,diff_ref:review.ref,expected_revision:'4',selected:[1],confirm_removals:true});
+ const saved=conflict.expected;
+ conflict.expected=conflict.before;await assert.rejects(read());
+ delete conflict.expected;await assert.rejects(read());
+ conflict.expected=saved;
+ remove.before.source_id=randomUUID();await assert.rejects(read());remove.before.source_id=body.source_ref.id;
+ body.applied_draft_ref.revision='5';await assert.rejects(read());
+ body.applied_draft_ref.revision='2';body.applied_draft_ref.id='other';await assert.rejects(read());
+});
