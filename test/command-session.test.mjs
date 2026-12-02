@@ -34,6 +34,16 @@ test('命令串台或跨库拒绝；不存在与过期修订明确报告并清�
     const f=fixture();await open(f);f.client.getCommand=async()=>({status});await f.manager.readCommand('command-a');assert.equal(f.manager.getSnapshot().command,null);assert.equal(f.manager.getSnapshot().notice,notice);
   }
 });
+test('从设备状态查询命令时核对目标设备和当前读取权限',async()=>{
+  const f=fixture();f.command.target={device_id:'device-a'};await open(f);
+  await f.manager.readCommand('command-a','device-b');
+  assert.equal(f.manager.getSnapshot().notice,'incompatible');assert.equal(f.manager.getSnapshot().command,null);
+  await f.manager.readCommand('command-a','device-a');
+  assert.equal(f.manager.getSnapshot().command.target.device_id,'device-a');
+  f.session.permissions=[];const count=f.calls.length;
+  await f.manager.readCommand('command-a','device-a');
+  assert.equal(f.calls.length,count);assert.equal(f.manager.getSnapshot().command,null);assert.equal(f.manager.getSnapshot().notice,'forbidden');
+});
 test('证据范围、引用、命令身份、重复项及游标循环拒绝，失败页不保留旧证据',async()=>{
   for(const mutate of [p=>p.offset='0',p=>p.total='3',p=>p.snapshot_ref=ref('other'),p=>p.state_ref=ref('other'),p=>p.command_id='other',p=>p.items[0].command_id='other',p=>p.items[0].source_ref=ref('evidence-0'),p=>p.next_cursor='next',p=>p.items=[]]){
     const f=fixture();await open(f);await f.manager.readEvidence();f.client.getCommandEvidence=async()=>{const p=f.page(1);mutate(p);return {status:'200',body:p};};

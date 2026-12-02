@@ -55,9 +55,23 @@ try {
   await page.getByRole('heading',{name:'登录工作台',exact:true}).waitFor();
   fs.writeFileSync(path.join(output,'navigation.json'),JSON.stringify({url:page.url(),headers:await navigation.allHeaders(),html:await page.content()},null,2));
   assert.equal(await page.title(),'LeafSeamer');assert.equal(new URL(page.url()).origin,fixture.origin);
+  const initialControl=page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/control'));
   await page.getByLabel('用户名',{exact:true}).fill(fixture.login.login);await page.getByLabel('密码',{exact:true}).fill(fixture.login.password);
   await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('保护中',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'命令记录',exact:true}).click();await page.getByRole('heading',{name:'命令记录',exact:true}).waitFor();
+  const controlResponse=await initialControl,control=await controlResponse.json();
+  record.target.device_id=record.policy.device_id=control.device_id;
+  const controlRoute=controlResponse.url();
+  await page.route(controlRoute, route=>route.fulfill({status:200,headers,body:JSON.stringify({...control,
+    in_flight_command_ids:['in_flight_test'],unresolved_command_ids:[record.command_id]})}));
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
+  await page.getByLabel('在途命令 (1)',{exact:true}).click();
+  await page.getByRole('button',{name:'in_flight_test',exact:true}).waitFor();
+  await page.getByLabel('未决命令 (1)',{exact:true}).click();
+  await page.getByRole('button',{name:record.command_id,exact:true}).click();
+  await page.getByRole('heading',{name:'命令详情',exact:true}).waitFor();
+  assert.equal(requests.at(-1).path,'/api/v1/commands/'+record.command_id);
+  await page.unroute(controlRoute);
+  checks.push('从设备控制记录展开在途与未决命令，打开对应设备的命令详情');
   expectedStatus=404;
   await page.getByLabel('命令标识',{exact:true}).fill('missing-command');await page.getByRole('button',{name:'查询',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'未找到该记录。'}).waitFor();expectedStatus=null;

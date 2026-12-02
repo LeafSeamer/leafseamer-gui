@@ -183,7 +183,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
       if(response.body.service_id!==audience||catalog.devices.length!==1||catalog.devices[0].device_id!==id||catalog.devices[0].device_kind!==device.device_kind)throw new Rejected('incompatible');
       publish({capabilities:catalog,capabilitiesReadAt:new Date().toISOString()});
     }); },
-    readCommand(id: string) { return action(async alive => {
+    readCommand(id: string, expectedDevice?: string) { return action(async alive => {
       resetEvidence(); publish({command: null, evidence: null});
       if (!/^[A-Za-z0-9._:/-]{1,256}$/.test(id)) throw new Rejected('invalid_command');
       if (!current.session?.permissions.includes('command.read')) throw new Rejected('forbidden');
@@ -192,6 +192,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
       if (response.status !== '200') return;
       const record = response.body.record;
       if (record.command_id !== id || !sameScope(record.scope) || record.state.command_id !== id || !sameScope(record.state.scope)) throw new Rejected('incompatible');
+      if (expectedDevice !== undefined && record.target.device_id !== expectedDevice) throw new Rejected('incompatible');
       publish({command: record});
     }); },
     readEvidence(next = false) { return action(async alive => {

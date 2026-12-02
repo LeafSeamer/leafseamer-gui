@@ -41,6 +41,16 @@ function LoginPane({manager, state, copy, reason}: {manager: SessionManager | nu
 function DevicePane({manager, state, copy, language, openCommands}: {manager: SessionManager; state: Snapshot; copy: Copy; language: Language; openCommands:()=>void}) {
   const device = state.devices.find(d => d.device_id === state.selected), control = state.control;
   const connected=state.capabilities?.devices.find(d=>d.device_id===state.selected);
+  function commandList(ids: readonly string[] | undefined, label: string) {
+    if (!control || !ids) return copy.unknown;
+    if (!ids.length) return 0;
+    return <details><summary aria-label={label + ' (' + ids.length + ')'}>{ids.length}</summary>
+      <ul className="identifier">{ids.map(id => <li key={id}>
+        {state.session?.permissions.includes('command.read')
+          ? <button disabled={state.busy} onClick={() => {openCommands(); void manager.readCommand(id, control.device_id);}}>{id}</button>
+          : <code>{id}</code>}
+      </li>)}</ul></details>;
+  }
   return <><div className="heading"><h1>{copy.devices}</h1><button className="primary" onClick={() => void manager.refreshDevices()} disabled={state.busy}>{state.busy ? copy.busy : copy.refresh}</button></div>
     {device?.device_kind!=='obs'&&<div className="warning"><Icon name="alert"/><span>{copy.notice}</span></div>}
     <ControlPane key={JSON.stringify([state.session?.session_id,state.selected])} manager={manager} state={state} copy={copy}/>
@@ -53,7 +63,7 @@ function DevicePane({manager, state, copy, language, openCommands}: {manager: Se
         <Rows rows={[[copy.connection, connected?copy[connected.connection_state]:copy.unknown], [copy.mode, control ? copy[control.mode] : copy.unknown],
           [copy.holder, control ? control.holder ? `${control.holder.issuer_id} / ${control.holder.issuer_epoch} / ${control.holder.principal_id}` : copy.none : copy.unknown],
           [copy.gate, control ? copy[control.gate_state] : copy.unknown], [copy.version, control?.effective_version ?? copy.unknown],
-          [copy.inFlight, control?.in_flight_command_ids.length ?? copy.unknown], [copy.unresolved, control?.unresolved_command_ids.length ?? copy.unknown]]}/>
+          [copy.inFlight, commandList(control?.in_flight_command_ids, copy.inFlight)], [copy.unresolved, commandList(control?.unresolved_command_ids, copy.unresolved)]]}/>
         {device.device_kind==='obs'?<ObsScenePane key={JSON.stringify([device.device_id,state.obsCatalog?.device_session_id,state.obsCatalog?.collection_ref,state.obsCatalog?.catalog_revision,state.obsCatalog?.binding_revision])}
           manager={manager} state={state} copy={copy} language={language} openCommands={openCommands}/>:null}
         <CapabilityPane manager={manager} state={state} copy={copy} language={language}/>
