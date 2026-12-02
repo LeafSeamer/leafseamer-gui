@@ -21,13 +21,13 @@ export type EvidencePage = Extract<Results['controller']['getCommandEvidence'], 
 import type {Site} from './site.ts';
 export {validateSite} from './site.ts';
 export type {Site} from './site.ts';
-export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_definition_id' | 'invalid_run' | 'invalid_execution_step' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'subscription_unconfirmed' | 'local_cleared';
+export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_revision' | 'invalid_definition_id' | 'invalid_run' | 'invalid_execution_step' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'subscription_unconfirmed' | 'local_cleared';
 export type Snapshot = Readonly<{busy: boolean; session: Session | null; loginLabel: string; devices: readonly Device[]; selected: string | null;
   obsCatalog:SceneCatalog|null;obsCommand:ObsCommand|null;statusProjection:StatusProjection;
-  bindingCandidate:BindingCandidate|null;bindingApproval:BindingApproval|null;bindingPreparation:BindingPreparation|null;bindingRecovery:BindingRecovery|null;bindingHistorical:boolean;capabilities:Capabilities|null;capabilitiesReadAt:string|null;draft:DraftRecord|null;draftRecovery:DraftRecovery|null;draftConflict:DraftConflict|null;draftHistorical:boolean;publicationPreparation:PublicationPreparation|null;publicationRejection:PublicationRejection|null;publishedVersion:PublishedVersion|null;publicationHistory:PublicationHistory|null;publicationProof:PublicationProof|null;activationSlot:ActivationSlot|null;runView:RunView|null;control: Control | null; controlAction: ControlActionState | null; controlOffer: TransferOffer | null; command: Command | null; evidence: EvidencePage | null; catalogRevision: string | null; lastRead: string | null; notice: Notice | null}>;
+  bindingCandidate:BindingCandidate|null;bindingApproval:BindingApproval|null;bindingPreparation:BindingPreparation|null;bindingRecovery:BindingRecovery|null;bindingHistorical:boolean;capabilities:Capabilities|null;capabilitiesReadAt:string|null;draft:DraftRecord|null;draftRecovery:DraftRecovery|null;draftConflict:DraftConflict|null;draftHistorical:boolean;publicationPreparation:PublicationPreparation|null;publicationRejection:PublicationRejection|null;publishedVersion:PublishedVersion|null;publicationHistory:PublicationHistory|null;publicationProof:PublicationProof|null;activationSlot:ActivationSlot|null;runView:RunView|null;control: Control | null; controlAction: ControlActionState | null; controlOffer: TransferOffer | null; command: Command | null; historicalCommandRevision: string | null; evidence: EvidencePage | null; catalogRevision: string | null; lastRead: string | null; notice: Notice | null}>;
 const empty = (): Snapshot => Object.freeze({busy: false, session: null, loginLabel: '', devices: Object.freeze([]), selected: null,
   obsCatalog:null,obsCommand:null,statusProjection:emptyStatusProjection,
-  bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,draft:null,draftRecovery:null,draftConflict:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null, notice: null});
+  bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,draft:null,draftRecovery:null,draftConflict:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,control: null, controlAction: null, controlOffer:null, command: null, historicalCommandRevision: null, evidence: null, catalogRevision: null, lastRead: null, notice: null});
 class Rejected extends Error { code: Notice; constructor(code: Notice) { super(code); this.code = code; } }
 function accept(status: string, expected: string): void {
   if (status === expected) return;
@@ -45,6 +45,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
   const sameScope = (scope: Command['scope']) => scope.authority_service_id === audience && scope.database_instance_id === database;
   const sameRef = (a: Command['state_ref'], b: Command['state_ref']) => a.id === b.id && a.revision === b.revision && a.digest === b.digest;
   const publish = (patch: Partial<Snapshot>) => {
+    if ('command' in patch && !('historicalCommandRevision' in patch)) patch = {...patch,historicalCommandRevision:null};
     if ('runView' in patch && !('activationSlot' in patch)) patch = {...patch,activationSlot:null};
     if (Object.hasOwn(patch, 'selected') && patch.selected !== current.selected) {
       patch = {...patch, controlOffer: null};
@@ -146,6 +147,25 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
     fail(code):never{throw new Rejected(code);}});
   const statusSubscription=createStatusSubscription({site,client,session:()=>current.session,http:statusHttp,
     publish:statusProjection=>publish({statusProjection})});
+  function readCommand(id: string, revision: string | null, expectedDevice?: string) {
+    return action(async alive => {
+      resetEvidence();
+      publish({command: null, evidence: null});
+      if (!/^[A-Za-z0-9._:/-]{1,256}$/.test(id)) throw new Rejected('invalid_command');
+      if (revision !== null && !/^[1-9][0-9]{0,19}$(?![\s\S])/.test(revision)) throw new Rejected('invalid_revision');
+      if (!current.session?.permissions.includes('command.read')) throw new Rejected('forbidden');
+      await token(['command.read'], alive);
+      const response = revision === null ? await client.getCommand(id) : await client.getCommandRevision(id, revision);
+      alive(); accept(response.status, '200');
+      if (response.status !== '200') return;
+      const {record, view} = response.body;
+      if (record.command_id !== id || !sameScope(record.scope) || record.state.command_id !== id || !sameScope(record.state.scope))
+        throw new Rejected('incompatible');
+      if (revision !== null && (view !== 'historical' || record.revision !== revision)) throw new Rejected('incompatible');
+      if (expectedDevice !== undefined && record.target.device_id !== expectedDevice) throw new Rejected('incompatible');
+      publish({command: record, historicalCommandRevision: revision});
+    });
+  }
   return Object.freeze({
     ...bindingActions.api,
     ...draftActions.api,
@@ -183,18 +203,8 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
       if(response.body.service_id!==audience||catalog.devices.length!==1||catalog.devices[0].device_id!==id||catalog.devices[0].device_kind!==device.device_kind)throw new Rejected('incompatible');
       publish({capabilities:catalog,capabilitiesReadAt:new Date().toISOString()});
     }); },
-    readCommand(id: string, expectedDevice?: string) { return action(async alive => {
-      resetEvidence(); publish({command: null, evidence: null});
-      if (!/^[A-Za-z0-9._:/-]{1,256}$/.test(id)) throw new Rejected('invalid_command');
-      if (!current.session?.permissions.includes('command.read')) throw new Rejected('forbidden');
-      await token(['command.read'], alive);
-      const response = await client.getCommand(id); alive(); accept(response.status, '200');
-      if (response.status !== '200') return;
-      const record = response.body.record;
-      if (record.command_id !== id || !sameScope(record.scope) || record.state.command_id !== id || !sameScope(record.state.scope)) throw new Rejected('incompatible');
-      if (expectedDevice !== undefined && record.target.device_id !== expectedDevice) throw new Rejected('incompatible');
-      publish({command: record});
-    }); },
+    readCommand(id: string, expectedDevice?: string) { return readCommand(id, null, expectedDevice); },
+    readCommandRevision(id: string, revision: string) { return readCommand(id, revision); },
     readEvidence(next = false) { return action(async alive => {
       const command = current.command, previous = current.evidence;
       publish({evidence: null});

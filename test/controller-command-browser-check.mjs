@@ -13,12 +13,14 @@ const input=JSON.parse(fs.readFileSync(path.resolve(process.argv[4]),'utf8'));
 const origin=new URL(input.origin);assert.equal(origin.protocol,'https:');assert.equal(origin.hostname,'127.0.0.1');assert.equal(input.records.length,2);
 const root=fileURLToPath(new URL('../',import.meta.url)),output=input.artifact_directory??path.join(root,'logs/gui-execution');assert.ok(path.isAbsolute(output));fs.mkdirSync(output,{recursive:true});
 const errors=[],expectedErrors=[],requests=[],checks=[];let browser,page,expectDenial=false;
+let missingRoute=null;
 try{
   browser=await chromium.launch({executablePath:path.resolve(process.argv[3]),headless:true,args:['--ignore-certificate-errors-spki-list='+input.spki]});
   const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});page=await context.newPage();
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()!=='error')return;
     const location=message.location().url,text=message.text();
+    if(missingRoute&&location===input.origin+missingRoute&&/status of 404/.test(text)){expectedErrors.push(text);return;}
     if(expectDenial&&(location.startsWith(input.origin+'/auth/service-tokens')||location.startsWith(input.origin+'/api/v1/commands/'))&&/status of (401|403)/.test(text))expectedErrors.push(text);
     else if(location===input.origin+'/favicon.ico'&&text.includes('404'))expectedErrors.push(text);
     else errors.push(text);
@@ -59,6 +61,34 @@ try{
       await outlet.getByText(exit.device_session_id,{exact:true}).waitFor();
       await outlet.getByText(exit.send_started_at??'未记录发送开始时间',{exact:true}).waitFor();
       assert.deepEqual(await outlet.locator('li').allTextContents(),exit.protocol_request_ids);
+    }
+    if(!checks.length){
+      const revision=page.getByLabel('修订号（可选）',{exact:true});
+      async function lookup(value){
+        await revision.fill(value);
+        const expected=route+'/revisions/'+value;
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname===expected&&r.request().method()==='GET');
+        await page.getByRole('button',{name:'查询',exact:true}).click();
+        return await response;
+      }
+      const first=await lookup('1');assert.equal(first.status(),200);
+      const {view,record:initial}=await first.json();
+      assert.equal(view,'historical');assert.equal(initial.revision,'1');
+      assert.deepEqual(initial.initial_command_ref,record.initial_command_ref);
+      await page.getByRole('heading',{name:'历史命令修订 · 1',exact:true}).waitFor();
+      assert.equal(await page.getByRole('region',{name:'关联证据'}).locator('summary').count(),0);
+      const prior=page.waitForResponse(r=>new URL(r.url()).pathname===route+'/evidence');
+      await page.getByRole('button',{name:'读取证据',exact:true}).click();
+      const historyPage=await prior;assert.equal(historyPage.status(),200);
+      assert.equal(new URL(historyPage.url()).searchParams.get('state_revision'),'1');
+      assert.deepEqual((await historyPage.json()).snapshot_ref,initial.evidence_index.snapshot_ref);
+      await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:path.join(output,'command-revision-mobile.png'),fullPage:true});
+      await page.setViewportSize({width:1440,height:900});
+      missingRoute=route+'/revisions/999';assert.equal((await lookup('999')).status(),404);
+      await page.getByRole('alert').filter({hasText:'未找到该记录'}).waitFor();
+      assert.equal(await page.getByRole('article',{name:'命令详情'}).count(),0);
+      await revision.fill('');
     }
     checks.push({command_id:record.command_id,revision:record.state.revision,record_digest:record.record_digest,evidence_digest:evidence.page_digest});
   }

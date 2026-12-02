@@ -34,6 +34,28 @@ test('命令串台或跨库拒绝；不存在与过期修订明确报告并清�
     const f=fixture();await open(f);f.client.getCommand=async()=>({status});await f.manager.readCommand('command-a');assert.equal(f.manager.getSnapshot().command,null);assert.equal(f.manager.getSnapshot().notice,notice);
   }
 });
+test('历史查询使用原修订字符串，拒绝错版或错误视图，切换后清理旧证据',async()=>{
+  const f=fixture();await open(f);await f.manager.readEvidence();
+  const revision='9007199254740993';
+  const historical={...f.command,revision};
+  f.client.getCommandRevision=async(id,number)=>{
+    assert.equal(id,'command-a');assert.equal(number,revision);
+    return {status:'200',body:{view:'historical',record:historical}};
+  };
+  await f.manager.readCommandRevision('command-a',revision);
+  assert.equal(f.manager.getSnapshot().historicalCommandRevision,revision);
+  assert.equal(f.manager.getSnapshot().evidence,null);
+  await f.manager.readEvidence();assert.equal(f.calls.at(-1).state_revision,revision);
+  await f.manager.readCommand('command-a');assert.equal(f.manager.getSnapshot().historicalCommandRevision,null);
+  for(const body of [{view:'current',record:historical},{view:'historical',record:{...historical,revision:'1'}}]){
+    f.client.getCommandRevision=async()=>({status:'200',body});
+    await f.manager.readCommandRevision('command-a',revision);
+    assert.equal(f.manager.getSnapshot().notice,'incompatible');assert.equal(f.manager.getSnapshot().command,null);
+  }
+  for(const invalid of ['0','01','1e2','9'.repeat(21)]){
+    await f.manager.readCommandRevision('command-a',invalid);assert.equal(f.manager.getSnapshot().notice,'invalid_revision');
+  }
+});
 test('从设备状态查询命令时核对目标设备和当前读取权限',async()=>{
   const f=fixture();f.command.target={device_id:'device-a'};await open(f);
   await f.manager.readCommand('command-a','device-b');

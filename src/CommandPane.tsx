@@ -8,18 +8,23 @@ export function CommandPane({manager, state, copy, language}: {manager: SessionM
   const command = state.command, page = state.evidence;
   const label = (value: string) => commandLabels[language][value] ?? value;
   const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); void manager.readCommand(String(new FormData(event.currentTarget).get('command_id') ?? '').trim());
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const id = String(form.get('command_id') ?? '').trim();
+    const revision = String(form.get('revision') ?? '').trim();
+    if (revision) void manager.readCommandRevision(id, revision);
+    else void manager.readCommand(id);
   };
   return <section className="command-pane"><div className="heading"><h1>{copy.commands}</h1></div>
     <ObsRequestPane manager={manager} state={state} copy={copy} language={language}/>
     <p className="muted">{copy.commandHint}</p>
-    <form className="command-search" onSubmit={submit}>
-      <label htmlFor="command-id">{copy.commandId}</label>
-      <input id="command-id" name="command_id" required maxLength={256} autoComplete="off" disabled={state.busy}/>
+    <form className="command-search record-query" onSubmit={submit}>
+      <label>{copy.commandId}<input id="command-id" name="command_id" required maxLength={256} autoComplete="off" disabled={state.busy}/></label>
+      <label>{copy.lookupRevision}<input name="revision" inputMode="numeric" maxLength={20} autoComplete="off" disabled={state.busy}/></label>
       <button className="primary" disabled={state.busy || !state.session?.permissions.includes('command.read')}>{state.busy ? copy.busy : copy.lookup}</button>
     </form>
     {command && <article aria-label={copy.commandDetails}>
-      <h2>{copy.commandDetails}</h2><p className="identifier">{command.command_id}</p>
+      <h2>{state.historicalCommandRevision ? copy.historicalRecord + ' · ' + state.historicalCommandRevision : copy.commandDetails}</h2><p className="identifier">{command.command_id}</p>
       <dl className="facts">{([
         [copy.logicalId, command.target.device_id], [copy.commandAction, command.target.action_id],
         [copy.commandRevision, command.state.revision], [copy.commandPhase, label(command.state.phase)],

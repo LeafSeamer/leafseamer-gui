@@ -11,7 +11,7 @@ export function ObsRequestPane({manager,state,copy,language}:Props){
   const [confirm,setConfirm]=useState<string|null>(null);
   const pending=state.obsCommand;
   if(!pending)return null;
-  const record=state.command?.command_id===pending.commandId?state.command:null;
+  const record=!state.historicalCommandRevision&&state.command?.command_id===pending.commandId?state.command:null;
   const canReject=canRejectObsCut(state),rejectionId=pending.saved.rejection?.rejection_operation_id;
   return <section className="command-evidence" aria-label={copy.obsRequest}>
     <h3>{copy.obsRequest}</h3>

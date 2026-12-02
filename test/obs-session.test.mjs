@@ -37,6 +37,11 @@ test('手动 Cut 使用确认目录、当前控制版本及原请求身份，结
   assert.deepEqual(f.posts[0].parameters,{scene_ref:{collection_ref:'collection',collection_generation:'1',catalog_revision:'1',binding_revision:'2',scene_id:scene.scene_id}});
   assert.equal(f.manager.getSnapshot().obsCatalog,null);assert.equal(f.manager.getSnapshot().obsCommand.phase,'accepted');
   await f.manager.dismissObsCut();assert.equal(f.stored.size,1);
+  const finished=(await f.client.getCommand()).body.record;
+  f.client.getCommandRevision=async()=>({status:'200',body:{view:'historical',record:{...finished,revision:'5'}}});
+  await f.manager.readCommandRevision('command','5');
+  assert.equal(f.manager.getSnapshot().historicalCommandRevision,'5');
+  await f.manager.dismissObsCut();assert.equal(f.stored.size,1);
   await f.manager.lookupObsCut();assert.equal(f.manager.getSnapshot().command.state.resource_status,'clear');
   await f.manager.dismissObsCut();assert.equal(f.stored.size,0);
 });

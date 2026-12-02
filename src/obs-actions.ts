@@ -23,7 +23,7 @@ export function canSubmitObsCut(state:Snapshot){
 }
 export function canDismissObsCut(state:Snapshot){
   const pending=state.obsCommand,record=state.command;
-  return pending?.phase==='rejected'||pending?.phase==='accepted'&&record?.command_id===pending.commandId&&
+  return pending?.phase==='rejected'||pending?.phase==='accepted'&&!state.historicalCommandRevision&&record?.command_id===pending.commandId&&
     record.state.phase==='finished'&&record.state.resource_status==='clear';
 }
 export function canRejectObsCut(state:Snapshot){

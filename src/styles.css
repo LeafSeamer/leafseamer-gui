@@ -53,4 +53,4 @@
 .recurrence-rule{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}
 .schedule-comparison code{overflow-wrap:anywhere}
 .run-program-steps{overflow-wrap:anywhere}.run-program-steps summary{cursor:pointer}.run-program-steps h3{margin-bottom:.35em}.run-program-steps ol,.run-program-steps ul{margin-top:0}
-.execution-step-query{align-items:end}.execution-step-query label{display:grid;gap:.35em;flex:1 1 14em;min-width:0}.execution-step-query input{width:100%;min-width:0;box-sizing:border-box}
+.record-query,.execution-step-query{align-items:end}.record-query label,.execution-step-query label{display:grid;gap:.35em;flex:1 1 14em;min-width:0}.record-query input,.execution-step-query input{width:100%;min-width:0;box-sizing:border-box}
