@@ -1,12 +1,16 @@
 import {useRef,useState} from 'react';
 import type {Language} from './i18n.ts';
 import type {SeamerSite} from './site.ts';
-import {prepareDisplayRequest,readReview,uuid} from './display-import-review.ts';
+import {prepareDisplayRequest,parseDisplayReview,uuid} from './display-import-review.ts';
 import type {DisplayValue,Review} from './display-import-review.ts';
 
+import {readPacket,fields} from './schedule-review-file.ts';
+import {parseRecurrence,type RecurrenceReview} from './recurrence-review.ts';
+import {RecurrenceReviewPane} from './RecurrenceReviewPane.tsx';
+
 const words={
- zh:{rollback:'回退已应用的导入',applied:'要回退的草稿版本',conflict:'冲突，保留当前行',current:'当前草稿',restore:'回退后',original:'回退目标值（此行跳过）',expected:'原导入写入值',absent:'此行不存在',capture:'采集编号',rollbackHint:'使用 Seamer 为当前人员签发的 applyDisplayRollback 上下文。',undo:'导出回退请求',heading:'排期差异审阅',file:'打开 Seamer 差异响应文件',site:'当前站点尚未配置 Seamer。',pending:'正在核对差异…',invalid:'文件格式、内容摘要或目标 Seamer 不匹配。请使用原始差异响应。',large:'差异文件超过 16 MiB 或为空。',target:'目标排期',definition:'定义',source:'来源',base:'草稿基准版本',first:'首次创建',diff:'差异编号',empty:'此来源返回了完整的空排期。',none:'没有待应用的变更。',old:'原值',next:'新值',title:'标题',time:'展示时间',nil:'未提供',blank:'空字符串',added:'新增',changed:'修改',removed:'移除',previous:'上一页',following:'下一页',chosen:'已选',confirm:'确认移除本次选中的行',context:'应用上下文 ID',hint:'完成选择后，使用 Seamer 为本次人员会话签发的 applyDisplayImport 上下文。',save:'导出应用请求',saved:'请求文件已生成。请通过 Seamer 本机接口提交，若返回 409，请重新取得差异。'},
- en:{rollback:'Roll back an applied import',applied:'Draft revision to roll back',conflict:'Conflict — keep current row',current:'Current draft',restore:'After rollback',original:'Restore target (row skipped)',expected:'Value written by the import',absent:'Row absent',capture:'Import ID',rollbackHint:'Use the applyDisplayRollback context issued by Seamer for this operator session.',undo:'Export rollback request',heading:'Review schedule changes',file:'Open Seamer diff response',site:'No Seamer is configured for this site.',pending:'Checking the diff…',invalid:'The file format, digest or target Seamer does not match. Open the original diff response.',large:'The diff file is empty or exceeds 16 MiB.',target:'Schedule',definition:'Definition',source:'Source',base:'Base draft revision',first:'First revision',diff:'Diff ID',empty:'This source returned a complete empty schedule.',none:'No changes to apply.',old:'Previous',next:'New',title:'Title',time:'Display time',nil:'Not supplied',blank:'Empty string',added:'Add',changed:'Change',removed:'Remove',previous:'Previous page',following:'Next page',chosen:'Selected',confirm:'Confirm removal of the selected rows',context:'Apply context ID',hint:'After making your selection, use the applyDisplayImport context issued by Seamer for this operator session.',save:'Export apply request',saved:'Request file generated. Submit it through the local Seamer API. If it returns 409, obtain a fresh diff.'}
+ zh:{rollback:'回退已应用的导入',applied:'要回退的草稿版本',conflict:'冲突，保留当前行',current:'当前草稿',restore:'回退后',original:'回退目标值（此行跳过）',expected:'原导入写入值',absent:'此行不存在',capture:'采集编号',rollbackHint:'使用 Seamer 为当前人员签发的 applyDisplayRollback 上下文。',undo:'导出回退请求',heading:'排期差异审阅',file:'打开 Seamer 差异或重复排期预览文件',site:'当前站点尚未配置 Seamer。',pending:'正在核对差异…',invalid:'文件格式、内容摘要或目标 Seamer 不匹配。请使用 Seamer 的原始响应。',large:'差异文件超过 16 MiB 或为空。',target:'目标排期',definition:'定义',source:'来源',base:'草稿基准版本',first:'首次创建',diff:'差异编号',empty:'此来源返回了完整的空排期。',none:'没有待应用的变更。',old:'原值',next:'新值',title:'标题',time:'展示时间',nil:'未提供',blank:'空字符串',added:'新增',changed:'修改',removed:'移除',previous:'上一页',following:'下一页',chosen:'已选',confirm:'确认移除本次选中的行',context:'应用上下文 ID',hint:'完成选择后，使用 Seamer 为本次人员会话签发的 applyDisplayImport 上下文。',save:'导出应用请求',saved:'请求文件已生成。请通过 Seamer 本机接口提交，若返回 409，请重新取得差异。'},
+ en:{rollback:'Roll back an applied import',applied:'Draft revision to roll back',conflict:'Conflict — keep current row',current:'Current draft',restore:'After rollback',original:'Restore target (row skipped)',expected:'Value written by the import',absent:'Row absent',capture:'Import ID',rollbackHint:'Use the applyDisplayRollback context issued by Seamer for this operator session.',undo:'Export rollback request',heading:'Review schedule changes',file:'Open Seamer diff or recurrence preview',site:'No Seamer is configured for this site.',pending:'Checking the diff…',invalid:'The file format, digest or target Seamer does not match. Open the original Seamer response.',large:'The diff file is empty or exceeds 16 MiB.',target:'Schedule',definition:'Definition',source:'Source',base:'Base draft revision',first:'First revision',diff:'Diff ID',empty:'This source returned a complete empty schedule.',none:'No changes to apply.',old:'Previous',next:'New',title:'Title',time:'Display time',nil:'Not supplied',blank:'Empty string',added:'Add',changed:'Change',removed:'Remove',previous:'Previous page',following:'Next page',chosen:'Selected',confirm:'Confirm removal of the selected rows',context:'Apply context ID',hint:'After making your selection, use the applyDisplayImport context issued by Seamer for this operator session.',save:'Export apply request',saved:'Request file generated. Submit it through the local Seamer API. If it returns 409, obtain a fresh diff.'}
 } as const;
 type Labels=typeof words[Language];
 function Values({row,label,copy}:{row:(DisplayValue & {import_id?:string})|null;label:string;copy:Labels}){
@@ -48,18 +52,22 @@ function SelectChanges({review,copy}:{review:Review;copy:Labels}){
   </div></>}</>;
 }
 export function ScheduleReviewPane({site,language}:{site:SeamerSite|null;language:Language}){
- const copy=words[language],[review,setReview]=useState<Review|null>(null),[status,setStatus]=useState<'pending'|'invalid'|'large'|null>(null);
+ const copy=words[language],[review,setReview]=useState<Review|RecurrenceReview|null>(null),[status,setStatus]=useState<'pending'|'invalid'|'large'|null>(null);
  const generation=useRef(0);
  async function open(file?:File){
   const sequence=++generation.current;setReview(null);setStatus(null);
   if(!file||!site)return;
   setStatus('pending');
-  try{const value=await readReview(file,site);if(sequence===generation.current){setReview(value);setStatus(null);}}
+  try{
+   const packet=await readPacket(file);
+   const value=fields(packet,'result')&&fields(packet.result,'body,preview_digest')?await parseRecurrence(packet,site):await parseDisplayReview(packet,site);
+   if(sequence===generation.current){setReview(value);setStatus(null);}
+  }
   catch(error){if(sequence===generation.current)setStatus(error instanceof Error&&error.message==='review_size'?'large':'invalid');}
  }
  return <section className="schedule-review"><div className="heading"><h1>{copy.heading}</h1></div>
   {site?<label className="draft-import">{copy.file}<input type="file" accept="application/json,.json" onChange={e=>void open(e.target.files?.[0])}/></label>:<p>{copy.site}</p>}
   {status&&<p role={status==='pending'?'status':'alert'}>{copy[status]}</p>}
-  {review&&<SelectChanges key={review.ref.digest} review={review} copy={copy}/>}
+  {review&&('rows' in review?<RecurrenceReviewPane key={review.digest} review={review} language={language}/>:<SelectChanges key={review.ref.digest} review={review} copy={copy}/>)}
  </section>;
 }

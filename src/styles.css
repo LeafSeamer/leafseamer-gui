@@ -48,3 +48,6 @@
 .schedule-values dd{margin:0;white-space:pre-wrap;overflow:auto;max-height:13rem}
 .schedule-export{display:grid;gap:10px;margin-top:22px}.schedule-export .primary{justify-self:start}
 .schedule-export input:not([type=checkbox]){display:block;border:1px solid var(--line);border-radius:4px;padding:8px;background:var(--surface);color:var(--text);width:min(100%,420px)}
+
+.recurrence-rule{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto}
+.schedule-comparison code{overflow-wrap:anywhere}
