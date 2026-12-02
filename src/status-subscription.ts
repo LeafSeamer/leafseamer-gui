@@ -4,11 +4,12 @@ import type {Session, Site} from './session.ts';
 import {adoptStatusSnapshot, channelVersion, readStatusScope, requireProjection, sameProjection, sourceRecord} from './status-projection.ts';
 import type {StatusScope, Subscription} from './status-projection.ts';
 
-type Phase = 'idle' | 'connecting' | 'syncing' | 'live' | 'recovering' | 'stopping' | 'unavailable' | 'invalid_scope' | 'denied';
-export type StatusProjection = Readonly<{phase: Phase; records: readonly SourceProjectionRecord[]}>;
+type Phase = 'idle' | 'connecting' | 'syncing' | 'live' | 'recovering' | 'stopping' | 'close_pending' | 'create_unknown' | 'suspended' | 'unavailable' | 'invalid_scope' | 'denied';
+export type StatusProjection = Readonly<{phase: Phase; records: readonly SourceProjectionRecord[]; canStop?:true}>;
 export const emptyStatusProjection: StatusProjection = Object.freeze({phase:'idle',records:Object.freeze([])});
 type Run = {session: Session; scope: StatusScope; scopeDigest: string; clientId: string; id?: string;
-  create?: Parameters<BrowserSessionClient['createSubscription']>[0]; createResult?: Promise<Subscription>; adoption?: Adoption};
+  create?: Parameters<BrowserSessionClient['createSubscription']>[0]; createResult?: Promise<Subscription>;
+  unconfirmedCreate?:'sent'|'query_original'|'do_not_retry'; closingRequested?:true; adoption?: Adoption};
 type Cursor = {cursor: string; digest: string};
 type Adoption = Awaited<ReturnType<typeof adoptStatusSnapshot>> & {previous?: Cursor};
 type Ticket = Extract<Awaited<ReturnType<BrowserSessionClient['issueWsTicket']>>, {status:'201'}>['body'];
@@ -80,7 +81,7 @@ export function createStatusSubscription({site, client, session, http, publish}:
   let run: Run | undefined, abort: AbortController | undefined;
   const authority = site.service_id!, database = site.database_instance_id!;
   const state = (phase: Phase, records: readonly SourceProjectionRecord[] = []) =>
-    publish(Object.freeze({phase,records:Object.freeze(records)}));
+    publish(Object.freeze({phase,records:Object.freeze(records),...(run&&phase!=='create_unknown'&&(run.id||run.unconfirmedCreate)?{canStop:true as const}:{})}));
   function current(run: Run, signal: AbortSignal) {
     signal.throwIfAborted();
     if (session() !== run.session) throw new Error('status_projection_session');
@@ -114,14 +115,26 @@ export function createStatusSubscription({site, client, session, http, publish}:
     return verify(run, result.body);
   }
   async function create(run: Run, signal: AbortSignal) {
+    if (run.unconfirmedCreate==='do_not_retry') throw new ProjectionHttpError('create_unknown');
     run.create ??= {context_id:await context(run,signal,'createSubscription'),idempotency_key:crypto.randomUUID(),
       client_instance_id:run.clientId,purpose:'status_projection',scope:run.scope};
     const input = run.create;
     current(run, signal);
-    const pending = http(signal, () => client.createSubscription(input)).then(async result => {
-      if (result.status !== '200' && result.status !== '202') throw new ProjectionHttpError(result.status);
+    const previousUncertainty = run.unconfirmedCreate;
+    const pending = http(signal, () => {
+      run.unconfirmedCreate = 'sent';
+      return client.createSubscription(input);
+    }).then(async result => {
+      if (result.status !== '200' && result.status !== '202') {
+        if (result.status==='503') {
+          run.unconfirmedCreate=result.body.retry_action==='query_original'?'query_original':'do_not_retry';
+          if (run.unconfirmedCreate==='do_not_retry') throw new ProjectionHttpError('create_unknown');
+        } else run.unconfirmedCreate = previousUncertainty;
+        throw new ProjectionHttpError(result.status);
+      }
       const view = await verify(run, result.body);
       run.id = view.binding.subscription_id;
+      run.unconfirmedCreate = undefined;
       return view;
     });
     run.createResult = pending;
@@ -258,6 +271,10 @@ export function createStatusSubscription({site, client, session, http, publish}:
     } finally { channel.close(); }
   }
   async function stopRemote(run: Run, signal: AbortSignal) {
+    await run.createResult?.catch(()=>{});
+    current(run,signal);
+    // A lost create reply can leave a durable subscription. Reuse the submitted request identity.
+    if (!run.id && run.unconfirmedCreate && run.create) await create(run,signal);
     if (!run.id) return;
     for (let retries=0; retries<3; retries++) {
       const view = await read(run,signal);
@@ -269,60 +286,83 @@ export function createStatusSubscription({site, client, session, http, publish}:
     }
     throw new ProjectionHttpError('409');
   }
-  return {
-    async start(text: string) {
-      if (abort) return;
-      const actor = session();
-      if (!(actor?.permissions.includes('status.read') && actor.permissions.includes('request.create'))) { state('denied'); return; }
-      let scope: StatusScope;
-      try { scope = readStatusScope(text,authority,database); } catch { state('invalid_scope'); return; }
-      const lifecycle = new AbortController();
-      abort = lifecycle;
-      const signal = lifecycle.signal;
-      state('connecting');
-      try {
-        const {digest:scopeDigest} = await projectionContentDigest(scope);
-        signal.throwIfAborted();
-        if (run && run.scopeDigest !== scopeDigest) await stopRemote(run,signal);
-        if (!run || run.scopeDigest !== scopeDigest) run = {session:actor,scope,scopeDigest,clientId:crypto.randomUUID()};
-        let failures = 0, replaced = false;
-        while (!signal.aborted) {
-          try { await connected(run,signal,() => { failures = 0; replaced = false; }); }
-          catch (error) {
-            if (signal.aborted) return;
-            if (error instanceof ProjectionHttpError && ['400','401','403','404','422'].includes(error.status)) {
-              state(error.status === '401' || error.status === '403' ? 'denied' : 'unavailable');
-              return;
-            }
-            state('recovering');
-            if (error instanceof Error && error.message === 'status_projection_integrity' && !replaced && run.id) {
-              await stopRemote(run,signal);
-              run.id = undefined; run.create = undefined; run.adoption = undefined; replaced = true;
-            }
-            if (++failures === 4) throw error;
-            await delay(failures*250,signal);
+  async function start(text: string) {
+    if (abort) return;
+    if (run?.unconfirmedCreate==='do_not_retry') { state('create_unknown'); return; }
+    if (run?.closingRequested) { state('close_pending'); return; }
+    const actor = session();
+    if (!(actor?.permissions.includes('status.read') && actor.permissions.includes('request.create'))) { state('denied'); return; }
+    let scope: StatusScope;
+    try { scope = readStatusScope(text,authority,database); } catch { state('invalid_scope'); return; }
+    const lifecycle = new AbortController();
+    abort = lifecycle;
+    const signal = lifecycle.signal;
+    state('connecting');
+    try {
+      const {digest:scopeDigest} = await projectionContentDigest(scope);
+      signal.throwIfAborted();
+      if (run && run.scopeDigest !== scopeDigest) {
+        run.closingRequested=true;
+        try { await stopRemote(run,signal); }
+        catch { if (!signal.aborted) state('close_pending'); return; }
+      }
+      if (!run || run.scopeDigest !== scopeDigest) run = {session:actor,scope,scopeDigest,clientId:crypto.randomUUID()};
+      let failures = 0, replaced = false;
+      while (!signal.aborted) {
+        try { await connected(run,signal,() => { failures = 0; replaced = false; }); }
+        catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof ProjectionHttpError && error.status==='create_unknown') { state('create_unknown'); return; }
+          if (error instanceof ProjectionHttpError && ['400','401','403','404','422'].includes(error.status)) {
+            state(error.status === '401' || error.status === '403' ? 'denied' : 'unavailable');
+            return;
           }
+          state('recovering');
+          if (error instanceof Error && error.message === 'status_projection_integrity' && !replaced && run.id) {
+            await stopRemote(run,signal);
+            run.id = undefined; run.create = undefined; run.adoption = undefined; replaced = true;
+          }
+          if (++failures === 4) throw error;
+          await delay(failures*250,signal);
         }
-      } catch { if (!signal.aborted) state('unavailable'); }
-      finally { if (abort === lifecycle) abort = undefined; }
+      }
+    } catch { if (!signal.aborted) state('unavailable'); }
+    finally { if (abort === lifecycle) abort = undefined; }
+  }
+  return {
+    start,
+    resume() { if (run) return start(JSON.stringify(run.scope)); },
+    suspend() {
+      abort?.abort(); abort=undefined;
+      state(run?.unconfirmedCreate==='do_not_retry'?'create_unknown':run?.closingRequested?'close_pending':run?'suspended':'idle');
+    },
+    refreshed(actor: Session) {
+      if (!run) return;
+      const previous=run.session;
+      if (actor.session_id!==previous.session_id || actor.issuer_id!==previous.issuer_id ||
+          actor.issuer_epoch!==previous.issuer_epoch || actor.principal_id!==previous.principal_id) {
+        abort?.abort(); abort=undefined; run=undefined; state('idle'); return;
+      }
+      run.session=actor;
+      if (run.unconfirmedCreate==='do_not_retry') { state('create_unknown'); return; }
+      if (run.closingRequested) { state('close_pending'); return; }
+      state(actor.permissions.includes('status.read')&&actor.permissions.includes('request.create')?'suspended':'denied');
     },
     async stop() {
       abort?.abort();
       const retained = run;
       if (!retained) { abort = undefined; state('idle'); return; }
       const lifecycle = new AbortController();
+      retained.closingRequested=true;
       abort = lifecycle;
       state('stopping');
       try {
-        await retained.createResult?.catch(()=>{});
-        lifecycle.signal.throwIfAborted();
-        if (!retained.id && retained.create) { state('unavailable'); return; }
         await stopRemote(retained,lifecycle.signal);
         lifecycle.signal.throwIfAborted();
         run = undefined;
         state('idle');
       }
-      catch { if (!lifecycle.signal.aborted) state('unavailable'); }
+      catch { if (!lifecycle.signal.aborted) state(retained.unconfirmedCreate==='do_not_retry'?'create_unknown':'close_pending'); }
       finally { if (abort === lifecycle) abort = undefined; }
     },
     reset() { abort?.abort(); abort = undefined; run = undefined; }

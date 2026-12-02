@@ -86,7 +86,7 @@ recovery_cleanup:"原结果已确认，但本页查原身份未能清理；保�
     renewHint: '显式续期会更新凭据并清除设备及命令视图，需要重新读取。', lastRead: '读取时间', catalog: '目录修订',
     unauthorized: '会话已失效，请重新登录。', forbidden: '当前账户没有执行此操作或读取此内容的权限。', unavailable: '服务暂不可用，未自动重试。',
     incompatible: '响应或服务身份不兼容，已停止本次读取。', network: '请求未能安全完成，请重新登录；不会自动重试。', stale: '记录已变化或不完整，请手动重新读取。',
-    logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
+    logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', subscription_unconfirmed: '订阅通信失败，本页凭据已清除。请重新登录；服务端订阅状态尚未确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
   en: {
     schedules:'Schedules',
     controlTransfer:'Transfer control',offerTransfer:'Prepare invitation',acceptTransfer:'Prepare acceptance',cancelTransfer:'Prepare cancellation',readTransfer:'Read invitation',
@@ -174,7 +174,7 @@ recovery_cleanup:"The original result is confirmed, but its local lookup identit
     renewHint: 'Explicit renewal rotates credentials and clears device and command views. Read them again when needed.', lastRead: 'Read at', catalog: 'Catalog revision',
     unauthorized: 'Your session is no longer valid. Sign in again.', forbidden: 'Your account does not have permission for this operation or content.', unavailable: 'Service unavailable. No automatic retry was made.',
     incompatible: 'The response or service identity is incompatible. This read has stopped.', network: 'The request could not complete safely. Sign in again. No automatic retry was made.', stale: 'The record changed or is incomplete. Refresh it manually.',
-    logout_pending: 'The local session was revoked. Remote revocation propagation is still unconfirmed.', logout_unconfirmed: 'Page credentials were cleared. Server-side sign-out is unconfirmed.', local_cleared: 'Page credentials were cleared. No server-side sign-out was performed.'},
+    logout_pending: 'The local session was revoked. Remote revocation propagation is still unconfirmed.', subscription_unconfirmed: 'Subscription communication failed. Page credentials were cleared. Sign in again. The server subscription state is unconfirmed.', logout_unconfirmed: 'Page credentials were cleared. Server-side sign-out is unconfirmed.', local_cleared: 'Page credentials were cleared. No server-side sign-out was performed.'},
 } as const;
 export type Language = keyof typeof translations;
 export type Copy = {[K in keyof typeof translations.zh]: string};

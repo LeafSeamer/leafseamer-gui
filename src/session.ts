@@ -21,7 +21,7 @@ export type EvidencePage = Extract<Results['controller']['getCommandEvidence'], 
 import type {Site} from './site.ts';
 export {validateSite} from './site.ts';
 export type {Site} from './site.ts';
-export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_definition_id' | 'invalid_run' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'local_cleared';
+export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_definition_id' | 'invalid_run' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'subscription_unconfirmed' | 'local_cleared';
 export type Snapshot = Readonly<{busy: boolean; session: Session | null; loginLabel: string; devices: readonly Device[]; selected: string | null;
   obsCatalog:SceneCatalog|null;obsCommand:ObsCommand|null;statusProjection:StatusProjection;
   bindingCandidate:BindingCandidate|null;bindingApproval:BindingApproval|null;bindingPreparation:BindingPreparation|null;bindingRecovery:BindingRecovery|null;bindingHistorical:boolean;capabilities:Capabilities|null;capabilitiesReadAt:string|null;draft:DraftRecord|null;draftRecovery:DraftRecovery|null;draftConflict:DraftConflict|null;draftHistorical:boolean;publicationPreparation:PublicationPreparation|null;publicationRejection:PublicationRejection|null;publishedVersion:PublishedVersion|null;publicationHistory:PublicationHistory|null;publicationProof:PublicationProof|null;activationSlot:ActivationSlot|null;runView:RunView|null;control: Control | null; controlAction: ControlActionState | null; controlOffer: TransferOffer | null; command: Command | null; evidence: EvidencePage | null; catalogRevision: string | null; lastRead: string | null; notice: Notice | null}>;
@@ -101,7 +101,11 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
       if (result.status === '401') clearLocal('unauthorized',true);
       return result;
     } catch (error) {
-      if (version === generation && error instanceof Rejected && error.code === 'unauthorized') clearLocal('unauthorized',true);
+      if (version === generation && error !== signal.reason) {
+        if (error instanceof Rejected) {
+          if (error.code === 'unauthorized') clearLocal('unauthorized',true);
+        } else clearLocal('subscription_unconfirmed',true);
+      }
       throw error;
     } finally { if (version === generation) publish({busy:false}); }
   }
@@ -151,6 +155,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     clearLocal,
     startStatusProjection:statusSubscription.start,
+    resumeStatusProjection:statusSubscription.resume,
     stopStatusProjection:statusSubscription.stop,
     leavePage: () => clearLocal('local_cleared', true),
     login(login: string, password: string) { return action(async alive => {
@@ -219,10 +224,10 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
     }); },
     selectDevice(id: string) { return action(async alive => { if (!current.devices.some(d => d.device_id === id)) throw new Rejected('stale'); publish({selected:id,control:null,capabilities:null,capabilitiesReadAt:null,obsCatalog:null}); if(current.session?.permissions.includes('control.read'))await readControl(id, alive); }); },
     refreshSession() { return action(async alive => {
-      statusSubscription.reset();publish({statusProjection:emptyStatusProjection});
+      statusSubscription.suspend();
       tokenScopes = []; tokenExpires = 0;
       const response = await client.refresh(crypto.randomUUID()); alive(); accept(response.status, '200');
-      if (response.status === '200') { resetEvidence(); publish({bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,obsCatalog:null,obsCommand:null,draft:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,session: response.body.data, devices: Object.freeze([]), selected: null, control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null}); controlActions.restore(response.body.data);draftActions.restore(response.body.data);bindingActions.restore(response.body.data);obsActions.restore(response.body.data); }
+      if (response.status === '200') { resetEvidence(); publish({bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,obsCatalog:null,obsCommand:null,draft:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,session: response.body.data, devices: Object.freeze([]), selected: null, control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null}); statusSubscription.refreshed(response.body.data); controlActions.restore(response.body.data);draftActions.restore(response.body.data);bindingActions.restore(response.body.data);obsActions.restore(response.body.data); }
     }); },
     logout() { return action(async alive => {
       let notice: Notice = 'logout_unconfirmed';
