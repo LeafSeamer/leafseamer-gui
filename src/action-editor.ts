@@ -19,7 +19,7 @@ export function literalMatches(value:unknown,type:TypeSpec):boolean{
  if(type.kind==='json')return true;if(type.kind==='null')return value===null;if(type.kind==='binary64')return typeof value==='number'&&Number.isFinite(value);
  if(type.kind==='integer_string')return typeof value==='string'&&/^(0|-?[1-9][0-9]{0,19})$(?![\s\S])/.test(value);return typeof value===type.kind;
 }
-function pointer(value:string){need(value.length<=1024&&/^(?:\/(?:[^~/]|~[01])*)*$(?![\s\S])/.test(value)&&!/[\uD800-\uDFFF]/u.test(value),'actionEditInvalid');
+export function parameterPointer(value:string){need(value.length<=1024&&/^(?:\/(?:[^~/]|~[01])*)*$(?![\s\S])/.test(value)&&!/[\uD800-\uDFFF]/u.test(value),'actionEditInvalid');
  const parts=value===''?[]:value.slice(1).split('/').map(p=>p.replaceAll('~1','/').replaceAll('~0','~'));need(parts.every(p=>!['__proto__','prototype','constructor','-'].includes(p)&&!p.includes('${')),'actionEditInvalid');return parts;
 }
 export function parseParameterJson(text:string):unknown{
@@ -30,11 +30,11 @@ export function parseParameterJson(text:string):unknown{
 }
 export function checkParameterBindings(action:Extract<ReturnType<typeof selectedActionSources>[number],{kind:'action'}>,sources:ReturnType<typeof selectedActionSources>,bindings:readonly ParameterBinding[]){
  const targets:string[][]=[];
- for(const binding of bindings){validateAutomationModel('ParameterBinding',binding);const parts=pointer(binding.target_pointer),slot=action.value.parameter_slots.find(s=>s.pointer===binding.target_pointer);need(slot,'actionEditSource');
+ for(const binding of bindings){validateAutomationModel('ParameterBinding',binding);const parts=parameterPointer(binding.target_pointer),slot=action.value.parameter_slots.find(s=>s.pointer===binding.target_pointer);need(slot,'actionEditSource');
   need(!targets.some(p=>p.every((v,i)=>parts[i]===v)||parts.every((v,i)=>p[i]===v)),'actionEditOverlap');targets.push(parts);
   const value=binding.value;if(value.kind==='literal'){need(literalMatches(value.value,slot!.value_type),'actionEditType');continue;}
   const source=sources.find(b=>b.kind==='input'&&b.binding_id===value.binding_id);need(source?.kind==='input'&&source.value.source===value.source,'actionEditSource');
-  if(source?.kind!=='input')throw new ActionEditError('actionEditSource');pointer(value.pointer);const projection=source.value.projections.find(p=>p.pointer===value.pointer);need(projection,'actionEditSource');need(sameType(slot!.value_type,projection!.value_type),'actionEditType');
+  if(source?.kind!=='input')throw new ActionEditError('actionEditSource');parameterPointer(value.pointer);const projection=source.value.projections.find(p=>p.pointer===value.pointer);need(projection,'actionEditSource');need(sameType(slot!.value_type,projection!.value_type),'actionEditType');
  }
 }
 export function applyActionEdit(text:string,state:Snapshot,path:string,edit:{action_binding_id:string;parameters:string;parameter_bindings:readonly ParameterBinding[]}):string{

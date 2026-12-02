@@ -14,7 +14,14 @@ try{
  page.on('pageerror',error=>errors.push(error.message));
  page.on('console',message=>{if(['error','warning'].includes(message.type()))consoleErrors.push({text:message.text(),url:message.location().url,intentionalLoss:deliberateLoss,intentionalRejection:deliberateRejection});});
  page.on('request',request=>requests.push({method:request.method(),url:request.url()}));
- page.on('response',response=>responses.push({method:response.request().method(),path:new URL(response.url()).pathname,status:response.status()}));
+ page.on('response',async response=>{
+  const row={method:response.request().method(),path:new URL(response.url()).pathname,status:response.status()};
+  responses.push(row);
+  if(row.status>=400&&new URL(response.url()).origin===config.seamerOrigin){
+   const body=await response.json().catch(()=>null);
+   row.code=body?.code??body?.error?.code??null;
+  }
+ });
  const landing=await page.goto(config.origin);assert.equal(landing.status(),200);assert.equal(new URL(page.url()).origin,config.origin);assert.ok((await page.title()).includes('LeafSeamer'));
  await page.getByRole('heading',{name:'登录工作台',exact:true}).waitFor();assert.equal(await page.locator('vite-error-overlay').count(),0);checks.push('页面身份、非空及无框架错误层');
  assert.ok(landing.headers()['content-security-policy'].includes("connect-src 'self' "+config.seamerOrigin));
@@ -76,6 +83,18 @@ try{
    assert.deepEqual(JSON.parse(await document.inputValue()),content);
    assert.equal(await page.getByLabel('名称',{exact:true}).inputValue(),name);
    const original=await document.inputValue();
+   if(kind==='state_machine'){
+    const panel=page.locator('details').filter({has:page.locator('summary',{hasText:'草稿语义诊断'})});
+    await panel.locator('summary').click();
+    const statePath=panel.getByText('/program/transitions/0/to_state',{exact:true});
+    const invalid=structuredClone(content);invalid.program.transitions[0].to_state='missing';
+    await document.fill(JSON.stringify(invalid));await statePath.waitFor();
+    await panel.getByText(/状态名称未在当前程序中声明/).waitFor();
+    await document.fill(original);await statePath.waitFor({state:'detached'});
+    await panel.getByText('/program/transitions/0/trigger_binding_id',{exact:true}).waitFor();
+    await panel.locator('summary').click();
+    checks.push('当前草稿的字段诊断随修正消失，仍缺少的触发绑定单独保留');
+   }
    const openSwitch=()=>page.getByRole('button',{name:'切换程序类型',exact:true}).click();
    const preview=()=>page.getByRole('button',{name:'预览类型切换',exact:true}).click();
    const cancel=()=>page.getByRole('button',{name:'取消类型切换',exact:true}).click();

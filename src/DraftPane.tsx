@@ -2,6 +2,7 @@ import {PublicationPreparation,PublicationPane} from './PublicationPane.tsx';
 import {BindingPane} from './BindingPane.tsx';
 import {NewProgramForm} from './NewProgramForm.tsx';
 import {ProgramSwitch} from './ProgramSwitch.tsx';
+import {DraftDiagnostics} from './DraftDiagnostics.tsx';
 import {BindingSelectionEditor} from './BindingSelectionEditor.tsx';
 import {StepEditor} from './StepEditor.tsx';
 import {ActionParameterEditor} from './ActionParameterEditor.tsx';
@@ -101,6 +102,7 @@ function DraftEditor({site,manager,state,copy}:{site:Site;manager:SessionManager
   }}/></label>
   {fileError&&<p role="alert">{copy.invalid_draft}</p>}
   <label htmlFor="draft-content">{copy.definitionDocument}</label><textarea className="draft-code" id="draft-content" rows={18} spellCheck={false} value={content} onChange={e=>setContent(e.target.value)} disabled={disabled}/>
+  {site.seamer&&content&&<DraftDiagnostics text={content} site={site.seamer} state={state} copy={copy}/>}
   {draft&&<button className="primary" disabled={disabled||!content} onClick={()=>void saveContent()}>{copy.saveDraftContent}</button>}
  </section><BindingPane site={site} state={state} manager={manager} copy={copy}/>
  <BindingSelectionEditor text={content} onChange={setContent} state={state} disabled={disabled} copy={copy}/>

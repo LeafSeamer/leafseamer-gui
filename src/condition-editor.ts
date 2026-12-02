@@ -32,22 +32,18 @@ export function conditionSources(content: DraftContent, state: Snapshot, target:
 
 export const referenceKey = ({source, binding_id, pointer}: Reference) => JSON.stringify([source, binding_id, pointer]);
 
-function checkCondition(condition: Condition, sources: () => ReturnType<typeof conditionSources>) {
+export function checkConditionTypes(condition: Condition, resolve: (ref: Reference,path:string) => AutomationModels['TypeSpec'] | undefined) {
   validateAutomationModel('Condition', condition);
-  let available: Map<string, AutomationModels['TypeSpec']> | undefined;
   let nodes = 0;
   function count(depth: number) {
     if (++nodes > 256 || depth > 16) throw new StepEditError('stepEditCondition');
   }
-  function valueType(value: Value, depth: number) {
+  function valueType(value: Value, depth: number,path:string) {
     count(depth);
     if (value.kind === 'literal') return undefined;
-    available ??= new Map(sources().map(({ref, type}) => [referenceKey(ref), type]));
-    const type = available.get(referenceKey(value));
-    if (!type) throw new StepEditError('stepEditSource');
-    return type;
+    return resolve(value,path);
   }
-  function visit(node: Condition, depth: number) {
+  function visit(node: Condition, depth: number,path:string) {
     count(depth);
     switch (node.kind) {
       case 'compare': {
@@ -55,9 +51,9 @@ function checkCondition(condition: Condition, sources: () => ReturnType<typeof c
         if (type.kind === 'json' || (!numericType(type.kind) && (type.unit !== null || !['eq', 'ne'].includes(node.operator)))) {
           throw new StepEditError('stepEditCondition');
         }
-        for (const operand of [node.left, node.right]) {
-          const actual = valueType(operand, depth + 1);
-          if (operand.kind === 'literal' ? !literalMatches(operand.value, type) : !actual || !sameType(actual, type)) {
+        for (const key of ['left','right'] as const) {
+          const operand=node[key],actual = valueType(operand, depth + 1,path+'/'+key);
+          if (operand.kind === 'literal' ? !literalMatches(operand.value, type) : actual && !sameType(actual, type)) {
             throw new StepEditError('stepEditCondition');
           }
         }
@@ -65,18 +61,18 @@ function checkCondition(condition: Condition, sources: () => ReturnType<typeof c
       }
       case 'all':
       case 'any':
-        node.items.forEach(item => visit(item, depth + 1));
+        node.items.forEach((item,i) => visit(item, depth + 1,path+'/items/'+i));
         break;
       case 'not':
-        visit(node.item, depth + 1);
+        visit(node.item, depth + 1,path+'/item');
         break;
       case 'exists':
       case 'is_null':
-        valueType(node.value, depth + 1);
+        valueType(node.value, depth + 1,path+'/value');
         break;
     }
   }
-  visit(condition, 1);
+  visit(condition, 1,'');
 }
 
 function programConditions(content: DraftContent) {
@@ -100,7 +96,13 @@ export function checkChangedConditions(before: DraftContent, after: DraftContent
   const approvedActions = new Set(selectedActionSources(after, state).filter(binding => binding.kind === 'action').map(binding => binding.binding_id));
   for (const {target, value} of programConditions(after)) {
     if (previous.get(JSON.stringify(target)) !== JSON.stringify(value)) {
-      checkCondition(value, () => conditionSources(after, state, target));
+      let available: Map<string, AutomationModels['TypeSpec']> | undefined;
+      checkConditionTypes(value, ref => {
+        available ??= new Map(conditionSources(after,state,target).map(item=>[referenceKey(item.ref),item.type]));
+        const type=available.get(referenceKey(ref));
+        if(!type)throw new StepEditError('stepEditSource');
+        return type;
+      });
       if (target.kind !== 'step-guard') continue;
       const action = guardActions.get(target.step_id);
       if (!action || !approvedActions.has(action)) throw new StepEditError('stepEditSource');

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {editProgram,applyProgramPreview} from '../src/program-editor.ts';
 import {switchDraftProgram} from '../src/program-switch.ts';
+import {diagnoseDraft} from '../src/draft-diagnostics.ts';
 import {conditionSources} from '../src/condition-editor.ts';
 import {source,ref,step,delay,input,reference} from '../../leafseamer/test/automation-program-fixture.mjs';
 import {compileProgram} from '../../leafseamer/dist/automation-compiler.mjs';
@@ -14,6 +15,55 @@ function fixture(){
 }
 const transition=(id,extra={})=>({transition_id:id,from_state:'idle',to_state:'running',priority:0,trigger_binding_id:'trigger',condition:{kind:'literal',value:true},exit:[],transition:[],enter:[],...extra});
 const machine=f=>{f.content.program={kind:'state_machine',states:['idle','running'],initial_state:'idle',transitions:[transition('start',{exit:[step('first')],enter:[step('second')]})]};return f;};
+const site={service_id:'seamer',database_instance_id:'db'};
+test('草稿诊断定位字段及步骤结果依赖，修正后编译同一程序',()=>{
+ const f=machine(fixture()),p=f.content.program,t=p.transitions[0];
+ const diagnose=()=>diagnoseDraft(f.text(),f.state,site);
+ assert.equal(diagnose().total,0);
+ t.to_state='missing';t.exit[0].depends_on=['second'];t.condition={kind:'exists',value:reference('unknown')};
+ const issues=diagnose().issues;
+ assert.deepEqual(issues,[
+  {code:'diagState',path:'/program/transitions/0/to_state'},
+  {code:'diagSelection',path:'/program/transitions/0/condition/value/binding_id'},
+  {code:'diagDependency',path:'/program/transitions/0/exit/0/depends_on/0'}]);
+ assert.throws(()=>compileProgram({...f.model,program:p}));
+ t.to_state='running';t.exit[0].depends_on=[];t.condition={kind:'exists',value:reference()};
+ addInput(f,input('result','step_result','second'));
+ t.exit[0].guard={kind:'exists',value:reference('result','step_result')};
+ assert.deepEqual(diagnose().issues,[{code:'diagDependency',path:'/program/transitions/0/exit/0/guard/value'}]);
+ f.model.input_bindings.at(-1).producer_step_id='first';t.enter[0].guard=t.exit[0].guard;t.exit[0].guard={kind:'literal',value:true};
+ assert.equal(diagnose().total,0);compileProgram({...f.model,program:p});
+ f.model.input_bindings.at(-1).schema_ref={...ref,revision:'2'};
+ assert.deepEqual(diagnose().issues,[{code:'diagResultSchema',path:'/selections/2'}]);
+ assert.throws(()=>compileProgram({...f.model,program:p}),{code:'result_schema'});
+});
+test('草稿诊断区分选择缺失、批准待核及已知参数类型错误',()=>{
+ const f=fixture(),p=f.content.program,first=p.groups[0].steps[0];
+ first.parameter_bindings=[{target_pointer:'/value',value:{kind:'literal',value:2}}];
+ assert.deepEqual(diagnoseDraft(f.text(),f.state,site).issues,[{code:'diagParameter',path:'/program/groups/0/steps/0/parameter_bindings/0/value'}]);
+ assert.throws(()=>compileProgram(f.model));
+ const pending=diagnoseDraft(f.text(),{...f.state,bindingHistorical:true},site);
+ assert.deepEqual(pending.issues.map(issue=>issue.code),['diagApproval','diagApproval']);
+ first.parameter_bindings[0].value.value=true;
+ assert.equal(diagnoseDraft(f.text(),f.state,site).total,0);compileProgram(f.model);
+ f.content.selections=[];assert.equal(diagnoseDraft(f.text(),f.state,site).issues[0].code,'diagSelection');
+ assert.equal(diagnoseDraft('{',f.state,site).issues[0].code,'diagDocument');
+});
+test('诊断区分 JSON Pointer 的父子路径和相似名称，限制展示数量并保留总数',()=>{
+ const f=fixture(),action=f.model.action_bindings[0],s=f.content.program.groups[0].steps[0];
+ for(const pointer of ['/values','/value/key'])action.parameter_slots.push({...action.parameter_slots[0],pointer});
+ const parameter=target_pointer=>({target_pointer,value:{kind:'literal',value:true}});
+ s.parameter_bindings=['/value','/values'].map(parameter);
+ assert.equal(diagnoseDraft(f.text(),f.state,site).total,0);
+ s.parameter_bindings.unshift(parameter('/value/key'));
+ assert.deepEqual(diagnoseDraft(f.text(),f.state,site).issues,[{code:'diagParameter',path:'/program/groups/0/steps/0/parameter_bindings/0/target_pointer'}]);
+ f.content.selections.push(f.content.selections[0]);
+ assert.deepEqual(diagnoseDraft(f.text(),f.state,site).issues,[{code:'diagDocument',path:'/selections/2/binding_id'}]);
+ f.content.selections=[];f.content.program.groups=Array.from({length:8},(_,g)=>({mode:'sequence',
+  steps:Array.from({length:10},(_,i)=>step('s'+g+'_'+i))}));
+ const result=diagnoseDraft(f.text(),f.state,site);
+ assert.equal(result.issues.length,64);assert.equal(result.total,81);
+});
 test('程序类型双向切换复用原触发器、条件和依赖，保留策略与选择，并经编译器检查',()=>{
  const f=fixture(),rule=f.content.program;
  rule.groups=[{mode:'sequence',steps:[delay('wait')]},{mode:'sequence',steps:[{...step('after'),depends_on:['wait']}]}];

@@ -1,14 +1,25 @@
-import {validateAutomationModel} from '@leafseamer/sdk/automation-program';
+import {AutomationModelError,validateAutomationModel} from '@leafseamer/sdk/automation-program';
 import type {AutomationModels} from '@leafseamer/sdk/automation-program';
 import type {Snapshot} from './session.ts';
 export type DraftContent=AutomationModels['LifecycleDraftContent'];
 export type BindingSelection=DraftContent['selections'][number];
 export type ApprovedBinding=NonNullable<Snapshot['bindingApproval']>['bundle']['bindings'][number];
-export class SelectionEditError extends Error{code:'selectionInvalid'|'selectionConflict'|'selectionReferenced';constructor(code:SelectionEditError['code']){super(code);this.code=code;}}
+export class SelectionEditError extends Error{
+ code:'selectionInvalid'|'selectionConflict'|'selectionReferenced';path:string;
+ constructor(code:SelectionEditError['code'],path=''){super(code);this.code=code;this.path=path;}
+}
 export function parseSelectionContent(text:string):DraftContent{
  try{if(new TextEncoder().encode(text).length>4194304)throw new Error('size');const v:unknown=JSON.parse(text);validateAutomationModel('LifecycleDraftContent',v);
-  if(new Set(v.selections.map(s=>s.binding_id)).size!==v.selections.length)throw new Error('duplicate');return v;
- }catch{throw new SelectionEditError('selectionInvalid');}
+  const ids=new Set<string>();
+  for(const [i,s] of v.selections.entries()){
+   if(ids.has(s.binding_id))throw new SelectionEditError('selectionInvalid','/selections/'+i+'/binding_id');
+   ids.add(s.binding_id);
+  }
+  return v;
+ }catch(error){
+  if(error instanceof SelectionEditError)throw error;
+  throw new SelectionEditError('selectionInvalid',error instanceof AutomationModelError?error.path:'');
+ }
 }
 export const sameSelection=(a:BindingSelection,b:BindingSelection)=>a.kind===b.kind&&a.binding_id===b.binding_id&&a.content_ref.id===b.content_ref.id&&a.content_ref.revision===b.content_ref.revision&&a.content_ref.digest===b.content_ref.digest;
 export function approvedBindings(state:Snapshot):readonly ApprovedBinding[]{
