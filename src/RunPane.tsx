@@ -45,6 +45,7 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
     <div className="fact"><dt>{copy.definitionId}</dt><dd>{record.definition_id}</dd></div>
     <div className="fact"><dt>{copy.publicationVersion}</dt><dd>{record.definition_version}</dd></div>
     <div className="fact"><dt>{copy.runRevision}</dt><dd>{record.revision}</dd></div>
+    <div className="fact"><dt>{copy.lastReceiveSequence}</dt><dd>{record.last_receive_seq}</dd></div>
     {record.business_state&&<>
      <div className="fact"><dt>{copy.runBusinessState}</dt><dd>{record.business_state.state_id}</dd></div>
      <div className="fact"><dt>{copy.runBusinessRevision}</dt><dd>{record.business_state.revision}</dd></div>
@@ -63,7 +64,7 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
     <div className="fact"><dt>{copy.verifiedRunProgram}</dt><dd>{view.verifiedProgramDigest}</dd></div>
    </dl>}
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
-   {view.source==='creation'&&<button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>}
+   <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>
   </div>}
  </section>;
 }

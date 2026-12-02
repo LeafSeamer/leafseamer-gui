@@ -66,6 +66,8 @@ try{
  await region.getByText('未布防',{exact:true}).waitFor();
  await region.getByText('不具备',{exact:true}).waitFor();
  await region.getByText(config.run.definition_id,{exact:true}).waitFor();
+ const sequence=(section,label)=>section.locator('div.fact').filter({has:page.getByText(label,{exact:true})}).locator('dd');
+ assert.equal(await sequence(region,'最近接收序号').innerText(),config.run.last_receive_seq);
  const versionUrl=config.seamerOrigin+'/api/v1/definitions/'+config.run.definition_id+'/versions/'+config.run.definition_version;
  const artifactRead=page.waitForResponse(result=>result.url()===versionUrl+'/artifact'&&result.request().method()==='GET');
  const programRead=page.waitForResponse(result=>result.url()===versionUrl+'/program'&&result.request().method()==='GET');
@@ -86,15 +88,18 @@ try{
   const original=await route.fetch();
   assert.equal(original.status(),200);
   const body=JSON.stringify({...await original.json(),lifecycle:'paused',active_operation_id:'operation.fixture',
-   business_state:{state_id:'scene.wait',revision:'3'},pause_latches:[holdId,'decision.fixture']});
+   last_receive_seq:'9007199254740993',business_state:{state_id:'scene.wait',revision:'3'},pause_latches:[holdId,'decision.fixture']});
   await route.fulfill({status:200,headers:{...original.headers(),'content-length':String(Buffer.byteLength(body))},body});
  });
  try{
-  await region.getByRole('button',{name:'查询运行'}).click();
+  await region.locator('#run-id').fill('another-run');
+  await region.getByRole('button',{name:'读取当前运行',exact:true}).click();
   await region.getByText('scene.wait',{exact:true}).waitFor({timeout:7000}).catch(async error=>{
    throw new Error('Paused view: '+JSON.stringify({notice:await page.getByRole('alert').allTextContents(),errors}),{cause:error});
   });
   await region.getByText('operation.fixture',{exact:true}).waitFor();
+  assert.equal(await region.locator('#run-id').inputValue(),config.run.run_id);
+  assert.equal(await sequence(region,'最近接收序号').innerText(),'9007199254740993');
   assert.equal(await region.getByText(artifact.program_digest,{exact:true}).count(),0);
   await region.getByText('查看暂停锁存标识',{exact:true}).press('Enter');
   await region.getByText(holdId,{exact:true}).waitFor();
@@ -103,6 +108,7 @@ try{
   await page.setViewportSize({width:390,height:844});
   const paused=page.getByRole('region',{name:'Run status'});
   await paused.getByText('View pause latch IDs',{exact:true}).waitFor();
+  assert.equal(await sequence(paused,'Last receive sequence').innerText(),'9007199254740993');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await paused.screenshot({path:path.join(config.output,'paused-run-mobile.png')});
   await page.getByRole('button',{name:'简体中文',exact:true}).click();
@@ -168,6 +174,7 @@ try{
  await page.setViewportSize({width:390,height:844});
  const english=page.getByRole('region',{name:'Run status'});
  await english.getByText('Disarmed',{exact:true}).waitFor();
+ assert.equal(await sequence(english,'Last receive sequence').innerText(),lost.last_receive_seq);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await english.screenshot({path:path.join(config.output,'run-mobile.png')});
  await page.getByRole('button',{name:'Sign out',exact:true}).click();
