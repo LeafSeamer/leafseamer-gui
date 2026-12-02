@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {contractSelection as selection} from '@leafseamer/sdk';
+import {contractSelection as selection,createBrowserSessionClient} from '@leafseamer/sdk';
 import {startGuiFixture} from '../../leafseamer-controller/test/gui-browser-fixture.mjs';
+import {browserFetch} from '../../leafseamer-controller/test/https-auth-fixture.mjs';
 import {commandRecord} from './command-view-fixture.mjs';
 
 // 实际浏览器、HTTPS、人员认证及token；命令和证据响应为显式合成路由。
@@ -13,10 +14,14 @@ if(process.argv.length!==4)throw new Error('browser_check_arguments');
 const {chromium}=createRequire(import.meta.url)(path.resolve(process.argv[2]));
 const output=path.join(root,'logs/gui-command');fs.mkdirSync(output,{recursive:true});
 const fixture=await startGuiFixture(root,{commandPermissions:true});let browser,page;
-const errors=[],expectedErrors=[],checks=[],requests=[];let expectedStatus=null;
+const errors=[],expectedErrors=[],checks=[],requests=[],commandWrites=[];let expectedStatus=null;
 try {
   browser=await chromium.launch({executablePath:path.resolve(process.argv[3]),headless:true,args:['--ignore-certificate-errors-spki-list='+fixture.spki]});
   const context=await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});page=await context.newPage();
+  page.on('request',request=>{
+    const target=new URL(request.url());
+    if(request.method()==='POST'&&target.pathname==='/api/v1/commands')commandWrites.push(target.pathname);
+  });
   page.on('requestfailed',request=>errors.push(request.url()+': '+request.failure()?.errorText));
   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{
     if(m.type()!=='error')return;
@@ -24,6 +29,14 @@ try {
     else errors.push(m.text());
   });
   const scope={authority_service_id:fixture.identity.service_id,database_instance_id:fixture.identity.database_instance_id};
+  // 在隔离账户自己的命名空间内构造旧版记录，查原使用真实服务与只读命令权限。
+  const setup=createBrowserSessionClient({baseUrl:fixture.origin,fetchImpl:browserFetch(fixture.certificate).fetchImpl});
+  assert.equal((await setup.login(fixture.login)).status,'201');
+  assert.equal((await setup.issueToken({audience:scope.authority_service_id,requested_scopes:['request.create','command.read']})).status,'201');
+  const issued=await setup.createRequestContext({audience:scope.authority_service_id,operations:['lookupCommandAdmission'],ttl_ms:60000,max_unique_requests:1});
+  assert.equal(issued.status,'201');
+  const namespace=issued.body.data;
+  await setup.logout();
   const record=commandRecord(scope);record.evidence_index.total='2';
   const headers={'Content-Type':'application/json','X-LeafSeamer-Contract':selection.contract_id,'X-LeafSeamer-Contract-Digest':selection.contract_digest,'Cache-Control':'no-store'};
   let denyEvidence=false;
@@ -86,9 +99,40 @@ try {
   expectedStatus=503;denyEvidence=true;await page.getByRole('button',{name:'Read evidence',exact:true}).click();await page.getByRole('heading',{name:'Sign in to your workspace',exact:true}).waitFor();
   assert.equal(await page.getByRole('heading',{name:'Command details',exact:true}).count(),0);checks.push('无效证据响应清理会话和旧命令视图');
   assert(requests.every(r=>r.method==='GET'));
+  const signingIn=page.waitForResponse(r=>new URL(r.url()).pathname==='/auth/sessions'&&r.request().method()==='POST');
+  await page.getByLabel('Username',{exact:true}).fill(fixture.login.login);
+  await page.getByLabel('Password',{exact:true}).fill(fixture.login.password);
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  const {data:person}=await (await signingIn).json();
+  const {issuer_id,issuer_epoch,principal_id}=person;
+  assert.equal(principal_id,namespace.principal_id);
+  const identity={key:{target_scope:scope,issuer_id,issuer_epoch,principal_id,request_epoch:namespace.context_epoch,operation_id:'createCommand',
+    idempotency_key:crypto.randomUUID()},request_digest:'sha256:'+'b'.repeat(64)};
+  const saved={device_id:'offline-obs',identity};
+  const key='leafseamer.obs-command.v1:'+JSON.stringify([scope.authority_service_id,scope.database_instance_id,issuer_id,issuer_epoch,principal_id]);
+  await page.evaluate(({key,saved})=>sessionStorage.setItem(key,JSON.stringify(saved)),{key,saved});
+  await page.getByRole('button',{name:'Current session',exact:true}).click();
+  const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==='/auth/sessions/refresh');
+  await page.getByRole('button',{name:'Renew session',exact:true}).click();
+  assert.equal((await refreshed).status(),200);
+  await page.getByRole('button',{name:'Command records',exact:true}).click();
+  const pending=page.getByRole('region',{name:'OBS switch request',exact:true});
+  await pending.getByText('Logical ID · offline-obs',{exact:true}).waitFor();
+  const lookup=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/commands/lookup');
+  await pending.getByRole('button',{name:'Look up switch result',exact:true}).click();
+  const result=await lookup;
+  assert.equal(result.status(),200);
+  assert.deepEqual(result.request().postDataJSON(),identity);
+  assert.deepEqual(await result.json(),{state:'not_found',adjudication:null});
+  await pending.getByRole('status').filter({hasText:'Its lookup identity is retained.'}).waitFor();
+  assert.deepEqual(await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),key),saved);
+  assert.equal(requests.filter(r=>r.method==='POST').length,1);
+  assert.deepEqual(commandWrites,[]);
+  await page.screenshot({path:path.join(output,'offline-obs-request.png')});
+  checks.push('设备未选中时在命令记录恢复旧版 OBS 请求，按原身份查回真实未找到结果');
   assert.deepEqual(errors,[]);
   fs.writeFileSync(path.join(output,'browser-results.json'),JSON.stringify({origin:fixture.origin,checks,requests,errors,expectedErrors,command_responses:'synthetic_success_and_real_not_found',authentication:'real_https_sqlite',real_device:false},null,2)+'\n');
-  console.log(JSON.stringify({checks:checks.length,errors:errors.length,command_responses:'synthetic'}));
+  console.log(JSON.stringify({checks:checks.length,errors:errors.length,command_responses:'synthetic_success_and_real_not_found'}));
 } catch(error) {
   fs.writeFileSync(path.join(output,'failure.json'),JSON.stringify({error:String(error.stack),url:page?.url(),errors,html:await page?.content().catch(()=>null)},null,2));
   await page?.screenshot({path:path.join(output,'failure.png'),fullPage:true}).catch(()=>{});throw error;

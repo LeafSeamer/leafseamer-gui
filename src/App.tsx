@@ -38,7 +38,7 @@ function LoginPane({manager, state, copy, reason}: {manager: SessionManager | nu
     </form>
   </section>;
 }
-function DevicePane({manager, state, copy, language}: {manager: SessionManager; state: Snapshot; copy: Copy; language: Language}) {
+function DevicePane({manager, state, copy, language, openCommands}: {manager: SessionManager; state: Snapshot; copy: Copy; language: Language; openCommands:()=>void}) {
   const device = state.devices.find(d => d.device_id === state.selected), control = state.control;
   const connected=state.capabilities?.devices.find(d=>d.device_id===state.selected);
   return <><div className="heading"><h1>{copy.devices}</h1><button className="primary" onClick={() => void manager.refreshDevices()} disabled={state.busy}>{state.busy ? copy.busy : copy.refresh}</button></div>
@@ -55,7 +55,7 @@ function DevicePane({manager, state, copy, language}: {manager: SessionManager; 
           [copy.gate, control ? copy[control.gate_state] : copy.unknown], [copy.version, control?.effective_version ?? copy.unknown],
           [copy.inFlight, control?.in_flight_command_ids.length ?? copy.unknown], [copy.unresolved, control?.unresolved_command_ids.length ?? copy.unknown]]}/>
         {device.device_kind==='obs'?<ObsScenePane key={JSON.stringify([device.device_id,state.obsCatalog?.device_session_id,state.obsCatalog?.collection_ref,state.obsCatalog?.catalog_revision,state.obsCatalog?.binding_revision])}
-          manager={manager} state={state} copy={copy} language={language}/>:null}
+          manager={manager} state={state} copy={copy} language={language} openCommands={openCommands}/>:null}
         <CapabilityPane manager={manager} state={state} copy={copy} language={language}/>
         {device.device_kind!=='obs'&&<section className="observation"><h2>{copy.observation}</h2><p className="muted">{copy.noObservation}</p></section>}
         <footer className="detail-footer"><p>{copy.readOnly}</p>{state.lastRead && <small>{copy.lastRead}：{new Date(state.lastRead).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US', {timeZoneName: 'short'})} · {copy.catalog} {state.catalogRevision}</small>}</footer>
@@ -92,7 +92,7 @@ export default function App({site, manager}: {site: Site | null; manager: Sessio
     <div className="account">{state.session && <><span>{state.loginLabel}</span><button onClick={() => void manager?.logout()} disabled={state.busy}>{copy.logout}</button></>}</div></header>
     <main>{state.notice && <p role="alert" className="notice">{copy[state.notice]}</p>}
       {!state.session || !manager ? <LoginPane manager={manager} state={state} copy={copy} reason={!site?.service_id ? copy.config : location.protocol !== 'https:' ? copy.secure : null}/> :
-        tab === 'devices' ? <DevicePane manager={manager} state={state} copy={copy} language={language}/> :
+        tab === 'devices' ? <DevicePane manager={manager} state={state} copy={copy} language={language} openCommands={()=>setTab('commands')}/> :
         tab === 'commands' ? <CommandPane manager={manager} state={state} copy={copy} language={language}/> :
         tab === 'schedules' ? <ScheduleReviewPane key={state.session.session_id} site={site?.seamer??null} language={language}/> :
         tab === 'session' ? <SessionPane manager={manager} state={state} copy={copy}/> :

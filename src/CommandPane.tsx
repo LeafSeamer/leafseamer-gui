@@ -2,6 +2,7 @@ import type {FormEvent} from 'react';
 import type {SessionManager, Snapshot} from './session.ts';
 import type {Copy, Language} from './i18n.ts';
 import {commandLabels} from './i18n.ts';
+import {ObsRequestPane} from './ObsScenePane.tsx';
 
 export function CommandPane({manager, state, copy, language}: {manager: SessionManager; state: Snapshot; copy: Copy; language: Language}) {
   const command = state.command, page = state.evidence;
@@ -10,6 +11,7 @@ export function CommandPane({manager, state, copy, language}: {manager: SessionM
     event.preventDefault(); void manager.readCommand(String(new FormData(event.currentTarget).get('command_id') ?? '').trim());
   };
   return <section className="command-pane"><div className="heading"><h1>{copy.commands}</h1></div>
+    <ObsRequestPane manager={manager} state={state} copy={copy} language={language}/>
     <p className="muted">{copy.commandHint}</p>
     <form className="command-search" onSubmit={submit}>
       <label htmlFor="command-id">{copy.commandId}</label>
