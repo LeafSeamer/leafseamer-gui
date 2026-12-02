@@ -1,5 +1,6 @@
 export const translations = {
   zh: {
+    compileRejected:'Seamer 拒绝发布此修订。请按下列位置修改并保存草稿。',parallelResourceConflict:'并行步骤访问了冲突的资源。请调整步骤顺序或所用资源。',staticParameterRejected:'动作的静态参数不符合已批准的参数约束。',
     ruleSettings:'规则设置',
     draftDiagnostics:'草稿语义诊断',diagUpdating:'正在检查当前文档…',diagScope:'按当前文档和已读取的绑定批准检查。资源冲突、完整参数约束和发布资格由 Seamer 核验。',
     diagResultSchema:'步骤结果绑定的 Schema 与生产动作的结果 Schema 不一致。',
@@ -80,6 +81,7 @@ recovery_cleanup:"原结果已确认，但本页查原身份未能清理；保�
     incompatible: '响应或服务身份不兼容，已停止本次读取。', network: '请求未能安全完成，请重新登录；不会自动重试。', stale: '记录已变化或不完整，请手动重新读取。',
     logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
   en: {
+    compileRejected:'Seamer rejected this revision. Edit the indicated steps and save the draft.',parallelResourceConflict:'Parallel steps access conflicting resources. Change their order or resources.',staticParameterRejected:'The static action parameters do not meet the approved parameter constraints.',
     ruleSettings:'Rule settings',
     draftDiagnostics:'Draft diagnostics',diagUpdating:'Checking the current document…',diagScope:'Checks use this document and the binding approval already read. Seamer verifies resource conflicts, full parameter constraints and publication eligibility.',
     diagResultSchema:'The step-result binding and its producing action use different result schemas.',

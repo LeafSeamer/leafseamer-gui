@@ -36,6 +36,22 @@ async function fixture(){
  const manager=createSessionManager(site,client,storage);await manager.login('person','synthetic-password');await manager.readDraft('definition');
  return {manager,remote,calls,data,storage,version,draft,artifact,compiled,run,client,saved:()=>saved,lose:()=>{lose=true;},wrongRevision:()=>{revision='1';}};
 }
+test('明确编译拒绝只关联当前草稿，普通 422 及来源不可用保留查原',async()=>{
+ const item={code:'parallel_resource_conflict',definition_path:'/program/groups/0/steps/0',related_paths:[],budget:null};
+ for(const [status,code,diagnostics,confirmed] of [
+  ['422','PROGRAM_COMPILE_REJECTED',[item],true],['422','INVALID_REQUEST',[item],false],
+  ['422','PROGRAM_COMPILE_REJECTED',[],false],['503','WORKER_NOT_READY',[],false]]){
+  const f=await fixture();let calls=0;
+  f.remote.publishDefinition=async()=>{calls++;return {status,body:{code,correlation_id:'request',diagnostics}};};
+  await f.manager.preparePublication();await f.manager.confirmPublication();
+  const state=f.manager.getSnapshot();assert.equal(!!state.draftRecovery,!confirmed);assert.equal(f.data.size,confirmed?0:1);
+  assert.equal(state.publishedVersion,null);assert.equal(calls,1);
+  if(confirmed){
+   assert.equal(state.publicationRejection.content_digest,f.draft.content_digest);assert.deepEqual(state.publicationRejection.diagnostics,[item]);
+   f.manager.newDraft();assert.equal(f.manager.getSnapshot().publicationRejection,null);
+  }else assert.equal(state.publicationRejection,null);
+ }
+});
 test('发布准备与取消不签发凭据；确认使用固定修订和发布权限，不假定连续版本',async()=>{
  const f=await fixture(),before=f.calls.length;await f.manager.preparePublication();assert.equal(f.calls.length,before);f.manager.cancelPublication();assert.equal(f.manager.getSnapshot().publicationPreparation,null);
  await f.manager.preparePublication();await f.manager.confirmPublication();const state=f.manager.getSnapshot();assert.equal(state.notice,null);assert.deepEqual(state.publishedVersion,f.version);assert.equal(state.draftRecovery,null);assert.equal(f.data.size,0);

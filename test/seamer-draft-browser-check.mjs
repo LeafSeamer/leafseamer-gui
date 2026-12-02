@@ -180,13 +180,29 @@ try{
  const storage=await page.evaluate(()=>({cookie:document.cookie,session:Object.keys(sessionStorage)}));assert.equal(storage.cookie,'');assert.deepEqual(storage.session,[]);
  if(!draftOnly){
  await page.getByRole('button',{name:'简体中文',exact:true}).click();await page.getByRole('button',{name:'新建草稿',exact:true}).click();
- const validContent=config.content;config.content=structuredClone(validContent);config.content.selections[0].content_ref.digest='sha256:'+'0'.repeat(64);
+ const validContent=config.content;config.content=structuredClone(validContent);
+ config.content.program.groups[0].steps[0].parameters.value='invalid';
+ await create('静态参数错误');await page.getByRole('heading',{name:'草稿信息',exact:true}).waitFor();
+ deliberateRejection=true;
+ const compileReply=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/publish'));
+ await publish();assert.equal((await compileReply).status(),422);
+ const rejection=page.getByRole('status').filter({hasText:'Seamer 拒绝发布此修订'});
+ await rejection.getByText('动作的静态参数不符合已批准的参数约束。',{exact:false}).waitFor();
+ assert.equal(await rejection.locator('code').textContent(),'/program/groups/0/steps/0');
+ assert.equal(await page.getByRole('button',{name:'查询原请求',exact:true}).count(),0);
+ await page.getByLabel('定义内容文档',{exact:true}).fill(JSON.stringify(validContent));
+ await page.getByRole('button',{name:'保存定义内容',exact:true}).click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('.fact')].some(e=>e.textContent==='内容修订2'));
+ assert.equal(await rejection.count(),0);
+ checks.push('Seamer 返回静态参数诊断及步骤位置，作者修正保存后旧诊断消失');
+ await page.getByRole('button',{name:'新建草稿',exact:true}).click();
+ config.content=structuredClone(validContent);config.content.selections[0].content_ref.digest='sha256:'+'0'.repeat(64);
  await create('来源不匹配');await page.getByRole('heading',{name:'草稿信息',exact:true}).waitFor();config.content=validContent;
  deliberateRejection=true;const rejected=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/publish'));
  await publish();assert.equal((await rejected).status(),503);await page.getByRole('button',{name:'查询原请求',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'准备发布',exact:true}).isDisabled(),true);assert.equal(await page.getByText('发布结果已确认。该版本尚未因此布防或开始运行。',{exact:true}).count(),0);
  checks.push('真实服务拒绝与批准原件不匹配的绑定；界面保留查原身份且不声称成功');
  }
- const bad=consoleErrors.filter(e=>!e.url.endsWith('/favicon.ico')&&!(e.intentionalRejection&&e.url.startsWith(config.seamerOrigin+'/api/v1/definitions/')&&e.url.endsWith('/publish')&&/503/.test(e.text))&&!(e.intentionalLoss&&(e.url===config.seamerOrigin+'/api/v1/definitions'||e.url.startsWith(config.seamerOrigin+'/api/v1/definitions/')&&e.url.endsWith('/publish'))&&/ERR_FAILED|Failed to fetch/.test(e.text)));assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);checks.push('无意外页面或控制台错误，Cookie不可读，查原记录清理');
+ const bad=consoleErrors.filter(e=>!e.url.endsWith('/favicon.ico')&&!(e.intentionalRejection&&e.url.startsWith(config.seamerOrigin+'/api/v1/definitions/')&&e.url.endsWith('/publish')&&/422|503/.test(e.text))&&!(e.intentionalLoss&&(e.url===config.seamerOrigin+'/api/v1/definitions'||e.url.startsWith(config.seamerOrigin+'/api/v1/definitions/')&&e.url.endsWith('/publish'))&&/ERR_FAILED|Failed to fetch/.test(e.text)));assert.deepEqual(errors,[]);assert.deepEqual(bad,[]);checks.push('无意外页面或控制台错误，Cookie不可读，查原记录清理');
  fs.writeFileSync(path.join(config.output,'checks.json'),JSON.stringify({browser_plugin:'absent',fallback:'Browser plugin not available',checks,viewports:[{width:1440,height:1000},{width:390,height:844}],intentional_response_loss:true,errors,consoleErrors},null,2));
  console.log(JSON.stringify({browser:'Edge',checks:checks.length,actual_https:true,flow:config.flow??'draft-and-publication'}));
 }catch(error){

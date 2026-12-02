@@ -14,6 +14,7 @@ type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
 export type PublishedVersion=Extract<Results['seamer']['publishDefinition'],{status:'201'}>['body'];
 export type RunSource=Readonly<Pick<PublishedVersion,'definition_id'|'definition_version'|'artifact_ref'>>;
 export type PublicationPreparation=Readonly<{definition_id:string;revision:string;content_digest:string;selection_digest:string}>;
+export type PublicationRejection=Extract<Results['seamer']['publishDefinition'],{status:'422'}>['body'] & PublicationPreparation;
 export type PublicationHistory=Readonly<{definition_id:string;definition_version:string;artifact:Extract<Results['seamer']['getPublishedArtifact'],{status:'200'}>['body'];program:Extract<Results['seamer']['getCompiledProgram'],{status:'200'}>['body'];read_at:string}>;
 export type PublicationProof=Readonly<{ref:PublicationHistory['artifact']['proof_refs'][number];value:Extract<Results['seamer']['getIndependenceProof'],{status:'200'}>['body']}>;
 export type DraftRecovery=Readonly<{format:'leafseamer.gui.draft-request/1'|'leafseamer.gui.draft-request/2'|'leafseamer.gui.draft-request/3';publication?:PublicationPreparation;run?:RunSource;scope:DraftRecord['scope'];actor:Pick<Session,'issuer_id'|'issuer_epoch'|'principal_id'>;
@@ -181,7 +182,7 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
    publish({draft:current,draftConflict:null,notice:null});return current;
   },
   preparePublication(){return action(async()=>{
-   if(corrupt)fail('recovery_unavailable');if(state().draftRecovery)fail('draft_pending');const draft=state().draft;if(!draft||state().draftHistorical||state().draftConflict)return fail('stale');
+   if(corrupt)fail('recovery_unavailable');if(state().draftRecovery)fail('draft_pending');const draft=state().draft;if(!draft||state().draftHistorical||state().draftConflict||state().publicationRejection)return fail('stale');
    publish({publicationPreparation:{definition_id:draft.definition_id,revision:draft.revision,content_digest:draft.content_digest,selection_digest:draft.selection_digest},publishedVersion:null,publicationHistory:null,publicationProof:null});
   });},
   cancelPublication(){if(!state().busy)publish({publicationPreparation:null});},
@@ -193,7 +194,11 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
    const {context,session:s}=await writeContext(['publishDefinition','getDraft'],alive);
    const prepared=await prepareDraftChange({operation:'publishDefinition',definition_id:selected.definition_id,scope:scope!,context,body:{context:{context_id:context.context_id,idempotency_key:crypto.randomUUID()},expected_draft_revision:selected.revision,expected_content_digest:selected.content_digest,expected_selection_digest:selected.selection_digest}});alive();if(prepared.operation!=='publishDefinition')return fail('incompatible');
    save({format:'leafseamer.gui.draft-request/2',scope:scope!,actor:actor(s),request_epoch:context.context_epoch,definition_id:selected.definition_id,lookup:prepared.lookup,request_digest:prepared.request_digest,publication:selected});publish({publicationPreparation:null});
-   const result=await ready().publishDefinition(selected.definition_id,prepared.body);alive();accept(result.status,'201');if(result.status!=='201')return;
+   const result=await ready().publishDefinition(selected.definition_id,prepared.body);alive();
+   if(result.status==='422'&&result.body.code==='PROGRAM_COMPILE_REJECTED'&&result.body.diagnostics.length){
+    publish({publicationRejection:{...selected,...result.body}});finish();return;
+   }
+   accept(result.status,'201');if(result.status!=='201')return;
    const value=published(result.body,selected.definition_id,selected.revision);if(value.published_by!==s.principal_id)fail('incompatible');publish({publishedVersion:value});finish();
   });},
   readPublication(definition:string,version:string){return action(async alive=>{

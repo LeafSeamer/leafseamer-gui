@@ -6,9 +6,16 @@ import {runSource} from './draft-actions.ts';
 export function PublicationPreparation({manager,state,copy,dirty}:{manager:SessionManager;state:Snapshot;copy:Copy;dirty:boolean}){
  const draft=state.draft,prepared=state.publicationPreparation;
  if(!draft)return null;
- const disabled=state.busy||!!state.draftRecovery||state.draftHistorical||dirty;
+ const rejected=state.publicationRejection;
+ const disabled=state.busy||!!state.draftRecovery||state.draftHistorical||dirty||!!rejected;
  return <section className="publication-prepare"><h2>{copy.publishDefinition}</h2><p className="muted">{copy.publicationHint}</p>
   {dirty&&<p role="status">{copy.publicationSaveFirst}</p>}
+  {rejected&&<aside className="notice" role="status"><strong>{copy.compileRejected}</strong>
+   <p>{copy.draftRevision} {rejected.revision}</p><ul>{rejected.diagnostics.map((item,index)=><li key={index}>
+    {item.code==='parallel_resource_conflict'?copy.parallelResourceConflict:item.code==='parameter_schema_rejected'?copy.staticParameterRejected:
+     item.code==='action_binding'?copy.diagSelection:item.code==='dependency_order'?copy.diagDependency:
+     ['parameter_slot','parameter_overlap','parameter_type'].includes(item.code)?copy.diagParameter:item.code}
+    {' '}<code>{item.definition_path}</code></li>)}</ul></aside>}
   {prepared?<div className="notice"><p>{copy.publicationPrepared}</p><dl className="facts">
    <div className="fact"><dt>{copy.definitionId}</dt><dd>{prepared.definition_id}</dd></div><div className="fact"><dt>{copy.draftRevision}</dt><dd>{prepared.revision}</dd></div>
    <div className="fact"><dt>{copy.contentDigest}</dt><dd>{prepared.content_digest}</dd></div><div className="fact"><dt>{copy.selectionDigest}</dt><dd>{prepared.selection_digest}</dd></div>
