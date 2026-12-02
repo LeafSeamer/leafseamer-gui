@@ -10,11 +10,12 @@ import {ObsScenePane} from './ObsScenePane.tsx';
 import {DraftPane} from './DraftPane.tsx';
 import {StatusProjectionPane} from './StatusProjectionPane.tsx';
 import {emptyStatusProjection} from './status-subscription.ts';
+import {ScheduleReviewPane} from './ScheduleReviewPane.tsx';
 
-type Tab = 'devices' | 'commands' | 'automation' | 'session';
+type Tab = 'devices' | 'commands' | 'automation' | 'schedules' | 'session';
 function Icon({name}: {name: Tab | 'alert'}) {
   const paths = {devices: 'M3 4h18v13H3z M8 21h8 M12 17v4', automation: 'M12 3v6 M5 15v-4h14v4 M5 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M19 15a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M12 3a2 2 0 1 0 0 4a2 2 0 1 0 0-4',
-    commands: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5', session: 'M3 4h18v14h-9l-5 4v-4H3z', alert: 'M12 7v6 M12 17h.01 M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20'};
+    schedules:'M3 5h18v16H3z M3 10h18 M7 3v4 M17 3v4 M7 14h3 M14 14h3',commands: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5', session: 'M3 4h18v14h-9l-5 4v-4H3z', alert: 'M12 7v6 M12 17h.01 M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20'};
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]}/></svg>;
 }
 function preference(key: string, fallback: string) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } }
@@ -83,7 +84,7 @@ export default function App({site, manager}: {site: Site | null; manager: Sessio
   const changeLanguage = (value: Language) => { setLanguage(value); savePreference('leafseamer.language', value); document.documentElement.lang = value === 'zh' ? 'zh-CN' : 'en'; };
   const changeTheme = () => { const value = theme === 'light' ? 'dark' : 'light'; setTheme(value); savePreference('leafseamer.theme', value); };
   return <div className="app" data-theme={theme}><aside className="rail"><div className="wordmark">LeafSeamer</div>
-    <nav aria-label="LeafSeamer">{(['devices','commands','automation','session'] as const).map(id => <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined}
+    <nav aria-label="LeafSeamer">{(['devices','commands','automation','schedules','session'] as const).map(id => <button key={id} className={tab === id ? 'active' : ''} aria-current={tab === id ? 'page' : undefined}
       onClick={() => setTab(id)}><Icon name={id}/><span>{copy[id]}</span></button>)}</nav>
     <div className="preferences"><div role="group" aria-label={copy.language}><button onClick={() => changeLanguage('zh')} aria-pressed={language === 'zh'}>简体中文</button><span>/</span><button onClick={() => changeLanguage('en')} aria-pressed={language === 'en'}>English</button></div>
       <button onClick={changeTheme} aria-label={copy.theme}>{theme === 'light' ? copy.light : copy.dark}</button></div>
@@ -93,6 +94,7 @@ export default function App({site, manager}: {site: Site | null; manager: Sessio
       {!state.session || !manager ? <LoginPane manager={manager} state={state} copy={copy} reason={!site?.service_id ? copy.config : location.protocol !== 'https:' ? copy.secure : null}/> :
         tab === 'devices' ? <DevicePane manager={manager} state={state} copy={copy} language={language}/> :
         tab === 'commands' ? <CommandPane manager={manager} state={state} copy={copy} language={language}/> :
+        tab === 'schedules' ? <ScheduleReviewPane key={state.session.session_id} site={site?.seamer??null} language={language}/> :
         tab === 'session' ? <SessionPane manager={manager} state={state} copy={copy}/> :
         <DraftPane site={site!} manager={manager} state={state} copy={copy}/>}
     </main>

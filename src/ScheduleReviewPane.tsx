@@ -1,0 +1,62 @@
+import {useRef,useState} from 'react';
+import type {Language} from './i18n.ts';
+import type {SeamerSite} from './site.ts';
+import {prepareDisplayRequest,readReview,uuid} from './display-import-review.ts';
+import type {DisplayValue,Review} from './display-import-review.ts';
+
+const words={
+ zh:{heading:'排期差异审阅',file:'打开 Seamer 差异响应文件',site:'当前站点尚未配置 Seamer。',pending:'正在核对差异…',invalid:'文件格式、内容摘要或目标 Seamer 不匹配。请使用原始差异响应。',large:'差异文件超过 16 MiB 或为空。',target:'目标排期',definition:'定义',source:'来源',base:'草稿基准版本',first:'首次创建',diff:'差异编号',empty:'此来源返回了完整的空排期。',none:'没有待应用的变更。',old:'原值',next:'新值',title:'标题',time:'展示时间',nil:'未提供',blank:'空字符串',added:'新增',changed:'修改',removed:'移除',previous:'上一页',following:'下一页',chosen:'已选',confirm:'确认移除本次选中的行',context:'应用上下文 ID',hint:'完成选择后，使用 Seamer 为本次人员会话签发的 applyDisplayImport 上下文。',save:'导出应用请求',saved:'请求文件已生成。请通过 Seamer 本机接口提交，若返回 409，请重新取得差异。'},
+ en:{heading:'Review schedule changes',file:'Open Seamer diff response',site:'No Seamer is configured for this site.',pending:'Checking the diff…',invalid:'The file format, digest or target Seamer does not match. Open the original diff response.',large:'The diff file is empty or exceeds 16 MiB.',target:'Schedule',definition:'Definition',source:'Source',base:'Base draft revision',first:'First revision',diff:'Diff ID',empty:'This source returned a complete empty schedule.',none:'No changes to apply.',old:'Previous',next:'New',title:'Title',time:'Display time',nil:'Not supplied',blank:'Empty string',added:'Add',changed:'Change',removed:'Remove',previous:'Previous page',following:'Next page',chosen:'Selected',confirm:'Confirm removal of the selected rows',context:'Apply context ID',hint:'After making your selection, use the applyDisplayImport context issued by Seamer for this operator session.',save:'Export apply request',saved:'Request file generated. Submit it through the local Seamer API. If it returns 409, obtain a fresh diff.'}
+} as const;
+type Labels=typeof words[Language];
+function Values({row,label,copy}:{row:DisplayValue;label:string;copy:Labels}){
+ return <div className="schedule-values"><strong>{label}</strong><dl>
+  <dt>{copy.title}</dt><dd>{row.title||<em>{copy.blank}</em>}</dd>
+  <dt>{copy.time}</dt><dd>{row.display_time??<em>{copy.nil}</em>}{row.display_time===''&&<em>{copy.blank}</em>}</dd></dl></div>;
+}
+function SelectChanges({review,copy}:{review:Review;copy:Labels}){
+ const [selected,setSelected]=useState<Set<number>>(()=>new Set()),[confirm,setConfirm]=useState(false),[context,setContext]=useState('');
+ const [key,setKey]=useState(()=>crypto.randomUUID()),[saved,setSaved]=useState(false),[page,setPage]=useState(0);
+ const {body}=review,perPage=40,pages=Math.ceil(body.changes.length/perPage),start=page*perPage;
+ const removes=[...selected].some(index=>body.changes[index].kind==='removed');
+ function edited(){setKey(crypto.randomUUID());setSaved(false);}
+ function toggle(index:number){const next=new Set(selected);if(next.has(index))next.delete(index);else next.add(index);setSelected(next);setConfirm(false);edited();}
+ function download(){
+  const text=prepareDisplayRequest(review,selected,confirm,context,key);
+  const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),link=document.createElement('a');
+  try{link.href=url;link.download='apply-display-import-'+key+'.json';link.click();setSaved(true);}finally{setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ }
+ return <><dl className="facts">{[[copy.target,body.schedule_id],[copy.definition,body.definition_id],[copy.source,body.source_ref.id+' / '+body.source_ref.revision],
+  [copy.base,body.base_draft_ref?.revision??copy.first],[copy.diff,body.diff_id]].map(([k,v])=><div className="fact" key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+  {body.empty_source&&<p className="notice">{copy.empty}</p>}
+  {!body.changes.length?<p>{copy.none}</p>:<>
+  <p aria-live="polite">{copy.chosen} {selected.size} / {body.changes.length}</p>
+  <ul className="schedule-changes">{body.changes.slice(start,start+perPage).map((row,i)=><li key={row.logical_item_id}>
+   <label><input type="checkbox" checked={selected.has(start+i)} onChange={()=>toggle(start+i)}/><strong>{copy[row.kind]}</strong> <span>{row.source_record_key}</span></label>
+   <div className="schedule-comparison">{row.before&&<Values row={row.before} label={copy.old} copy={copy}/>}
+    {row.after&&<Values row={row.after} label={copy.next} copy={copy}/>}</div>
+  </li>)}</ul>
+  {pages>1&&<div className="control-buttons"><button disabled={!page} onClick={()=>setPage(page-1)}>{copy.previous}</button><span>{page+1} / {pages}</span><button disabled={page+1>=pages} onClick={()=>setPage(page+1)}>{copy.following}</button></div>}
+  <div className="schedule-export">{removes&&<label><input type="checkbox" checked={confirm} onChange={e=>{setConfirm(e.target.checked);edited();}}/> {copy.confirm}</label>}
+   <label>{copy.context}<input autoComplete="off" spellCheck={false} aria-describedby="schedule-context-help" value={context} maxLength={36} onChange={e=>{setContext(e.target.value);edited();}}/></label>
+   <p className="muted" id="schedule-context-help">{copy.hint}</p>
+   <button className="primary" disabled={!selected.size||!uuid(context)||removes&&!confirm} onClick={download}>{copy.save}</button>
+   {saved&&<p role="status">{copy.saved}</p>}
+  </div></>}</>;
+}
+export function ScheduleReviewPane({site,language}:{site:SeamerSite|null;language:Language}){
+ const copy=words[language],[review,setReview]=useState<Review|null>(null),[status,setStatus]=useState<'pending'|'invalid'|'large'|null>(null);
+ const generation=useRef(0);
+ async function open(file?:File){
+  const sequence=++generation.current;setReview(null);setStatus(null);
+  if(!file||!site)return;
+  setStatus('pending');
+  try{const value=await readReview(file,site);if(sequence===generation.current){setReview(value);setStatus(null);}}
+  catch(error){if(sequence===generation.current)setStatus(error instanceof Error&&error.message==='review_size'?'large':'invalid');}
+ }
+ return <section className="schedule-review"><div className="heading"><h1>{copy.heading}</h1></div>
+  {site?<label className="draft-import">{copy.file}<input type="file" accept="application/json,.json" onChange={e=>void open(e.target.files?.[0])}/></label>:<p>{copy.site}</p>}
+  {status&&<p role={status==='pending'?'status':'alert'}>{copy[status]}</p>}
+  {review&&<SelectChanges key={review.ref.digest} review={review} copy={copy}/>}
+ </section>;
+}

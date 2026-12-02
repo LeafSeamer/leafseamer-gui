@@ -37,3 +37,14 @@
 .source-status-list>li{padding:14px;border:1px solid var(--line);border-radius:4px;overflow-wrap:anywhere}
 
 .new-program-fields{display:grid;gap:10px;min-width:0;margin:0 0 16px;padding:16px;border:1px solid var(--line);border-radius:4px}.new-program-fields button{justify-self:start}
+.schedule-review{max-width:1080px;overflow-wrap:anywhere}
+.schedule-changes{list-style:none;padding:0;border-top:1px solid var(--line)}
+.schedule-changes li{padding:16px 0;border-bottom:1px solid var(--line)}
+.schedule-changes label{display:flex;align-items:baseline;gap:10px;cursor:pointer}
+.schedule-comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px;margin:10px 0 0 26px}
+.schedule-values{min-width:0;padding:10px 14px;border-left:2px solid var(--line)}
+.schedule-values dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:6px 0}
+.schedule-values dt{color:var(--muted)}
+.schedule-values dd{margin:0;white-space:pre-wrap;overflow:auto;max-height:13rem}
+.schedule-export{display:grid;gap:10px;margin-top:22px}.schedule-export .primary{justify-self:start}
+.schedule-export input:not([type=checkbox]){display:block;border:1px solid var(--line);border-radius:4px;padding:8px;background:var(--surface);color:var(--text);width:min(100%,420px)}

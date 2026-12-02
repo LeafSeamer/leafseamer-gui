@@ -1,5 +1,6 @@
 export const translations = {
   zh: {
+    schedules:'排期',
     controlTransfer:'控制权转交',offerTransfer:'准备发起邀请',acceptTransfer:'准备接受邀请',cancelTransfer:'准备撤销邀请',readTransfer:'读取邀请',
     transferId:'邀请标识',transferFrom:'转交人',transferTo:'接收人',targetPersonId:'接收人主体标识',transferTtl:'邀请有效期（秒）',transferStatus:'邀请状态',
     offer_offered:'待接受',offer_accepted:'已接受',offer_cancelled:'已撤销',offer_expired:'已过期',
@@ -87,6 +88,7 @@ recovery_cleanup:"原结果已确认，但本页查原身份未能清理；保�
     incompatible: '响应或服务身份不兼容，已停止本次读取。', network: '请求未能安全完成，请重新登录；不会自动重试。', stale: '记录已变化或不完整，请手动重新读取。',
     logout_pending: '本地会话已撤销；远端撤销传播仍待确认。', logout_unconfirmed: '已清除本页凭据；服务端退出结果尚未确认。', local_cleared: '已清除本页凭据，未执行服务端注销。'},
   en: {
+    schedules:'Schedules',
     controlTransfer:'Transfer control',offerTransfer:'Prepare invitation',acceptTransfer:'Prepare acceptance',cancelTransfer:'Prepare cancellation',readTransfer:'Read invitation',
     transferId:'Invitation ID',transferFrom:'Current owner at invitation',transferTo:'Recipient',targetPersonId:'Recipient principal ID',transferTtl:'Invitation lifetime (seconds)',transferStatus:'Invitation status',
     offer_offered:'Offered',offer_accepted:'Accepted',offer_cancelled:'Cancelled',offer_expired:'Expired',
