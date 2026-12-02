@@ -5,7 +5,7 @@ import type {ControlActionState, TransferOffer, RecoveryStorage} from './control
 import {createBindingActions} from './binding-actions.ts';
 import type {BindingCandidate,BindingApproval,BindingPreparation,BindingRecovery} from './binding-actions.ts';
 import {createDraftActions} from './draft-actions.ts';
-import type {RunView} from './draft-actions.ts';
+import type {ActivationSlot, RunView} from './draft-actions.ts';
 import type {DraftConflict,DraftRecord,DraftRecovery,PublishedVersion,PublicationPreparation,PublicationRejection,PublicationHistory,PublicationProof} from './draft-actions.ts';
 import {createObsActions} from './obs-actions.ts';
 import type {ObsCommand,SceneCatalog} from './obs-actions.ts';
@@ -21,13 +21,13 @@ export type EvidencePage = Extract<Results['controller']['getCommandEvidence'], 
 import type {Site} from './site.ts';
 export {validateSite} from './site.ts';
 export type {Site} from './site.ts';
-export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_run' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'local_cleared';
+export type Notice = 'binding_pending' | 'binding_not_found' | 'invalid_binding' | 'recovery_cleanup' | 'invalid_draft' | 'draft_pending' | 'draft_not_found' | 'unauthorized' | 'forbidden' | 'unavailable' | 'incompatible' | 'network' | 'stale' | 'capacity' | 'not_found' | 'expired_view' | 'invalid_command' | 'invalid_definition_id' | 'invalid_run' | 'invalid_control' | 'recovery_unavailable' | 'logout_pending' | 'logout_unconfirmed' | 'local_cleared';
 export type Snapshot = Readonly<{busy: boolean; session: Session | null; loginLabel: string; devices: readonly Device[]; selected: string | null;
   obsCatalog:SceneCatalog|null;obsCommand:ObsCommand|null;statusProjection:StatusProjection;
-  bindingCandidate:BindingCandidate|null;bindingApproval:BindingApproval|null;bindingPreparation:BindingPreparation|null;bindingRecovery:BindingRecovery|null;bindingHistorical:boolean;capabilities:Capabilities|null;capabilitiesReadAt:string|null;draft:DraftRecord|null;draftRecovery:DraftRecovery|null;draftConflict:DraftConflict|null;draftHistorical:boolean;publicationPreparation:PublicationPreparation|null;publicationRejection:PublicationRejection|null;publishedVersion:PublishedVersion|null;publicationHistory:PublicationHistory|null;publicationProof:PublicationProof|null;runView:RunView|null;control: Control | null; controlAction: ControlActionState | null; controlOffer: TransferOffer | null; command: Command | null; evidence: EvidencePage | null; catalogRevision: string | null; lastRead: string | null; notice: Notice | null}>;
+  bindingCandidate:BindingCandidate|null;bindingApproval:BindingApproval|null;bindingPreparation:BindingPreparation|null;bindingRecovery:BindingRecovery|null;bindingHistorical:boolean;capabilities:Capabilities|null;capabilitiesReadAt:string|null;draft:DraftRecord|null;draftRecovery:DraftRecovery|null;draftConflict:DraftConflict|null;draftHistorical:boolean;publicationPreparation:PublicationPreparation|null;publicationRejection:PublicationRejection|null;publishedVersion:PublishedVersion|null;publicationHistory:PublicationHistory|null;publicationProof:PublicationProof|null;activationSlot:ActivationSlot|null;runView:RunView|null;control: Control | null; controlAction: ControlActionState | null; controlOffer: TransferOffer | null; command: Command | null; evidence: EvidencePage | null; catalogRevision: string | null; lastRead: string | null; notice: Notice | null}>;
 const empty = (): Snapshot => Object.freeze({busy: false, session: null, loginLabel: '', devices: Object.freeze([]), selected: null,
   obsCatalog:null,obsCommand:null,statusProjection:emptyStatusProjection,
-  bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,draft:null,draftRecovery:null,draftConflict:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,runView:null,control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null, notice: null});
+  bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,draft:null,draftRecovery:null,draftConflict:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null, notice: null});
 class Rejected extends Error { code: Notice; constructor(code: Notice) { super(code); this.code = code; } }
 function accept(status: string, expected: string): void {
   if (status === expected) return;
@@ -45,6 +45,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
   const sameScope = (scope: Command['scope']) => scope.authority_service_id === audience && scope.database_instance_id === database;
   const sameRef = (a: Command['state_ref'], b: Command['state_ref']) => a.id === b.id && a.revision === b.revision && a.digest === b.digest;
   const publish = (patch: Partial<Snapshot>) => {
+    if ('runView' in patch && !('activationSlot' in patch)) patch = {...patch,activationSlot:null};
     if (Object.hasOwn(patch, 'selected') && patch.selected !== current.selected) {
       patch = {...patch, controlOffer: null};
       if (current.controlAction?.phase === 'prepared') patch = {...patch, controlAction: null};
@@ -221,7 +222,7 @@ export function createSessionManager(site: Site, client: BrowserSessionClient = 
       statusSubscription.reset();publish({statusProjection:emptyStatusProjection});
       tokenScopes = []; tokenExpires = 0;
       const response = await client.refresh(crypto.randomUUID()); alive(); accept(response.status, '200');
-      if (response.status === '200') { resetEvidence(); publish({bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,obsCatalog:null,obsCommand:null,draft:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,runView:null,session: response.body.data, devices: Object.freeze([]), selected: null, control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null}); controlActions.restore(response.body.data);draftActions.restore(response.body.data);bindingActions.restore(response.body.data);obsActions.restore(response.body.data); }
+      if (response.status === '200') { resetEvidence(); publish({bindingCandidate:null,bindingApproval:null,bindingPreparation:null,bindingRecovery:null,bindingHistorical:false,capabilities:null,capabilitiesReadAt:null,obsCatalog:null,obsCommand:null,draft:null,draftHistorical:false,publicationPreparation:null,publicationRejection:null,publishedVersion:null,publicationHistory:null,publicationProof:null,activationSlot:null,runView:null,session: response.body.data, devices: Object.freeze([]), selected: null, control: null, controlAction: null, controlOffer:null, command: null, evidence: null, catalogRevision: null, lastRead: null}); controlActions.restore(response.body.data);draftActions.restore(response.body.data);bindingActions.restore(response.body.data);obsActions.restore(response.body.data); }
     }); },
     logout() { return action(async alive => {
       let notice: Notice = 'logout_unconfirmed';

@@ -8,6 +8,8 @@ const lifecycleLabels={
 
 export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
  const [runId,setRunId]=useState(()=>state.runView?.record.run_id??'');
+ const [definitionId,setDefinitionId]=useState(()=>state.activationSlot?.definition_id??state.draft?.definition_id??'');
+ const slot=state.activationSlot;
  const view=state.runView;
  const record=view?.record;
  return <section className="publication-pane" aria-labelledby="run-heading">
@@ -20,6 +22,21 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
    <input id="run-id" value={runId} onChange={event=>setRunId(event.target.value)} required maxLength={256}/>
    <button className="primary" disabled={state.busy||!runId.trim()}>{copy.readRun}</button>
   </form>
+  <form className="command-search" onSubmit={event=>{
+   event.preventDefault();
+   void manager.readActiveRun(definitionId.trim());
+  }}>
+   <label htmlFor="run-definition-id">{copy.definitionId}</label>
+   <input id="run-definition-id" value={definitionId} onChange={event=>setDefinitionId(event.target.value)} required maxLength={256}/>
+   <button className="primary" disabled={state.busy||!definitionId.trim()}>{copy.activeRunQuery}</button>
+  </form>
+  {slot&&<div aria-live="polite">
+   {slot.active_run_id===null&&<p>{copy.slotVacant}</p>}
+   <dl className="facts">
+    {slot.active_run_id===null&&<div className="fact"><dt>{copy.definitionId}</dt><dd>{slot.definition_id}</dd></div>}
+    <div className="fact"><dt>{copy.slotRevision}</dt><dd>{slot.revision}</dd></div>
+   </dl>
+  </div>}
   {record&&view&&<div aria-live="polite">
    <dl className="facts">
     <div className="fact"><dt>{copy.runId}</dt><dd>{record.run_id}</dd></div>

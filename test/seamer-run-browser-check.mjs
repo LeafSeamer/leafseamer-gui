@@ -39,6 +39,22 @@ try{
  assert.equal(await page.locator('vite-error-overlay').count(),0);
  await login();
  const region=page.getByRole('region',{name:'运行状态'});
+ await region.locator('#run-definition-id').fill(config.run.definition_id);
+ const slotRead=page.waitForResponse(response=>response.request().method()==='GET'&&
+  response.url()===config.seamerOrigin+'/api/v1/definitions/'+config.run.definition_id+'/activation-slot');
+ await region.getByRole('button',{name:'按定义查询当前运行',exact:true}).click();
+ const slotResponse=await slotRead;
+ assert.equal(slotResponse.status(),200);
+ const slot=await slotResponse.json();
+ assert.equal(slot.definition_id,config.run.definition_id);
+ assert.equal(slot.active_run_id,null);
+ assert.equal(await slotResponse.request().headerValue('cookie'),null);
+ await region.getByText('当前没有运行占用此定义。',{exact:true}).waitFor();
+ await region.getByText(slot.definition_id,{exact:true}).waitFor();
+ await page.setViewportSize({width:390,height:844});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ await region.screenshot({path:path.join(config.output,'activation-slot-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
  await region.getByLabel('运行标识').fill(config.run.run_id);
  const matching=page.waitForResponse(response=>response.request().method()==='GET'&&
   response.url()===config.seamerOrigin+'/api/v1/runs/'+config.run.run_id);

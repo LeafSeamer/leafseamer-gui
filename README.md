@@ -8,7 +8,7 @@
 
 ## 构建与装配
 
-使用 Node 24.22.0、npm 11.19.1。相邻 `leafseamer-sdk` 必须先构建为 [sdk-runtime.json](sdk-runtime.json) 固定的输入。当前采用 SDK 提交 `4dd4b9913bd983946357ecacf70d67b4e866a2e6`，安装采用锁文件。
+使用 Node 24.22.0、npm 11.19.1。相邻 `leafseamer-sdk` 必须先构建为 [sdk-runtime.json](sdk-runtime.json) 固定的输入。当前采用 SDK 提交 `326c3ec465fd27bfc47335b5e8f3e4ae6fa45a6d`，安装采用锁文件。
 
 ```sh
 npm ci --ignore-scripts
@@ -93,6 +93,8 @@ npm run build
 ## 查询运行状态
 
 在「自动化」页输入运行标识并选择「查询运行」。界面显示 Seamer 最近一次返回的生命周期、派发资格、定义版本、运行修订及执行标识。查询需要该 Seamer 的 `run.read` 权限，结果随会话续期、退出和再次查询清除。
+
+也可填写定义标识，选择「按定义查询当前运行」。Seamer Schema 14 起支持这项查询。激活槽为空时，界面显示该定义当前没有占用者。已有运行占用时，工作台读取对应运行，再核对槽修订、运行标识和定义版本。查询期间槽发生变化时，界面会提示重新读取。
 
 在「已发布版本」读取固定版本后，选择「从此版本创建未布防运行」。Seamer 核对版本及发布产物，使用人员的 `run.manage` 和 `request.create` 权限保存新运行。创建回执显示初始状态与运行标识，可选择「读取当前运行」获取最新状态。响应丢失时，重新登录后使用「查询原请求」，经 `request.read` 和 `run.read` 权限取回原回执。
 

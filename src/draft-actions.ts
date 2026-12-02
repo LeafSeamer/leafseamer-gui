@@ -8,6 +8,7 @@ export type DraftRecord=Extract<Results['seamer']['getDraft'],{status:'200'}>['b
 type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
+export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
 export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation'}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
@@ -127,7 +128,35 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
  function published(value:PublishedVersion,definition:string,revision?:string){
   if(!sameScope(value.scope)||value.definition_id!==definition||!sameScope(value.artifact_ref.scope)||value.artifact_ref.kind!=='artifact'||revision!==undefined&&value.source_draft_revision!==revision)fail('incompatible');return value;
  }
+ async function readSlot(definitionId:string, alive:()=>void) {
+  const response=await ready().getActivationSlot(definitionId);
+  alive();accept(response.status,'200');
+  if(response.status!=='200')return;
+  const slot=response.body;
+  if(!sameScope(slot.scope)||slot.definition_id!==definitionId||
+     (slot.active_run_id===null)!==(slot.definition_version===null))return fail('incompatible');
+  return slot;
+ }
  return {restore,api:{
+  readActiveRun(definitionId:string){return action(async alive=>{
+   publish({activationSlot:null,runView:null});
+   if(!id(definitionId))return fail('invalid_definition_id');
+   await token(['run.read'],alive);
+   const slot=await readSlot(definitionId,alive);
+   if(!slot)return;
+   if(slot.active_run_id===null){publish({activationSlot:slot});return;}
+   const result=await ready().getRun(slot.active_run_id);
+   alive();accept(result.status,'200');
+   if(result.status!=='200')return;
+   const run=result.body;
+   if(!sameScope(run.scope)||run.run_id!==slot.active_run_id||run.definition_id!==definitionId||
+      run.definition_version!==slot.definition_version)return fail('incompatible');
+   const latest=await readSlot(definitionId,alive);
+   if(!latest)return;
+   if(latest.revision!==slot.revision||latest.active_run_id!==slot.active_run_id||
+      latest.definition_version!==slot.definition_version)return fail('stale');
+   publish({activationSlot:latest,runView:{record:run,source:'query',readAt:new Date().toISOString()}});
+  });},
   readRun(runId:string){return action(async alive=>{
    publish({runView:null});
    if(!id(runId))fail('invalid_run');

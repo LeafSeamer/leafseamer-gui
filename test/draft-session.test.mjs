@@ -27,6 +27,31 @@ test('固定站点配置拒绝动态目标及CSP注入，旧版配置保持有�
  const {seamer,...old}=site;assert.equal(validateSite({...old,format:'leafseamer.gui.site/1'}).seamer,undefined);
  assert.equal(validateSite({...site,seamer:{...seamer,base_url:'https://seamer.invalid/services/fixed'}}).seamer.base_url,'https://seamer.invalid/services/fixed');
 });
+test('按定义读取空槽或其占用运行，发布前复核原槽修订',async()=>{
+ const f=fixture();await f.manager.login('person','synthetic-password');
+ const definition_id='definition',run_id=uuid('5');
+ const empty={definition_id,scope,revision:'0',active_run_id:null,definition_version:null};
+ const occupied={...empty,revision:'12',active_run_id:run_id,definition_version:'2'};
+ let reads=0;
+ f.remote.getActivationSlot=async()=>({status:'200',body:empty});
+ f.remote.getRun=async()=>{throw Error('空槽不应读取运行');};
+ await f.manager.readActiveRun(definition_id);
+ assert.deepEqual(f.manager.getSnapshot().activationSlot,empty);assert.equal(f.manager.getSnapshot().runView,null);
+ f.remote.getActivationSlot=async()=>{reads++;return {status:'200',body:occupied};};
+ f.remote.getRun=async()=>({status:'200',body:{scope,run_id,definition_id,definition_version:'2'}});
+ await f.manager.readActiveRun(definition_id);
+ assert.equal(reads,2);assert.equal(f.manager.getSnapshot().runView.record.run_id,run_id);
+ for(const fault of ['changed','wrong_run','wrong_slot','forbidden']){
+  reads=0;
+  f.remote.getActivationSlot=async()=>{reads++;return fault==='forbidden'?{status:'403'}:{status:'200',body:
+   fault==='wrong_slot'?{...occupied,scope:{...scope,database_instance_id:'other'}}:
+   fault==='changed'&&reads===2?{...occupied,revision:'13'}:occupied};};
+  f.remote.getRun=async()=>({status:'200',body:{scope,run_id,definition_id,definition_version:fault==='wrong_run'?'3':'2'}});
+  await f.manager.readActiveRun(definition_id);
+  assert.equal(f.manager.getSnapshot().runView,null);assert.equal(f.manager.getSnapshot().activationSlot,null);
+  assert.equal(f.manager.getSnapshot().notice,fault==='changed'?'stale':fault==='forbidden'?'forbidden':'incompatible');
+ }
+});
 test('运行查询仅请求 run.read，并清除被拒绝或身份不符的结果',async()=>{
  const f=fixture();await f.manager.login('person','synthetic-password');
  const run_id=uuid('5'),body={run_id,scope,lifecycle:'paused',dispatch_eligible:false,revision:'2'};
