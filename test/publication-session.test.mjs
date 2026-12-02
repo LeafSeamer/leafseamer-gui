@@ -36,6 +36,32 @@ async function fixture(){
  const manager=createSessionManager(site,client,storage);await manager.login('person','synthetic-password');await manager.readDraft('definition');
  return {manager,remote,calls,data,storage,version,draft,artifact,compiled,run,client,saved:()=>saved,lose:()=>{lose=true;},wrongRevision:()=>{revision='1';}};
 }
+test('从运行核验固定发布原件，不改变用于新建运行的发布选择',async()=>{
+ const f=await fixture();
+ await f.manager.readRun(f.run.run_id);
+ await f.manager.verifyRunPublication();
+ let state=f.manager.getSnapshot();
+ assert.equal(state.runView.verifiedProgramDigest,f.artifact.program_digest);
+ assert.equal(state.publicationHistory,null);
+ assert.equal(state.publishedVersion,null);
+ f.remote.issueToken=async scopes=>({status:scopes.includes('definition.read')?'403':'201'});
+ await f.manager.verifyRunPublication();
+ state=f.manager.getSnapshot();
+ assert.equal(state.runView.verifiedProgramDigest,undefined);
+ assert.equal(f.calls.filter(call=>call[0]==='artifact').length,1);
+ f.remote.issueToken=async()=>({status:'201'});
+ for(const patch of [{object_id:'different'},{revision:'2'},{digest:'sha256:'+'0'.repeat(64)},{scope:{...f.run.scope,database_instance_id:'other'}}]){
+  f.remote.getRun=async()=>({status:'200',body:{...f.run,artifact_ref:{...f.run.artifact_ref,...patch}}});
+  await f.manager.readRun(f.run.run_id);
+  await f.manager.verifyRunPublication();
+  state=f.manager.getSnapshot();
+  assert.equal(state.notice,'incompatible');
+  assert.equal(state.runView?.verifiedProgramDigest,undefined);
+  assert.equal(state.publicationHistory,null);
+ }
+ assert.equal(f.calls.some(call=>call[0]==='createRun'),false);
+});
+
 test('明确编译拒绝只关联当前草稿，普通 422 及来源不可用保留查原',async()=>{
  const item={code:'parallel_resource_conflict',definition_path:'/program/groups/0/steps/0',related_paths:[],budget:null};
  for(const [status,code,diagnostics,confirmed] of [

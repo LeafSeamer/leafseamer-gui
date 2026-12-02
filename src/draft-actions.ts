@@ -9,7 +9,7 @@ type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation'}>;
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';verifiedProgramDigest?:string}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
 export type PublishedVersion=Extract<Results['seamer']['publishDefinition'],{status:'201'}>['body'];
@@ -128,6 +128,27 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
  function published(value:PublishedVersion,definition:string,revision?:string){
   if(!sameScope(value.scope)||value.definition_id!==definition||!sameScope(value.artifact_ref.scope)||value.artifact_ref.kind!=='artifact'||revision!==undefined&&value.source_draft_revision!==revision)fail('incompatible');return value;
  }
+ async function loadPublication(definition:string,version:string,alive:()=>void){
+   await token(['definition.read'],alive);
+   const artifactResponse=await ready().getPublishedArtifact(definition,version);
+   alive();accept(artifactResponse.status,'200');
+   if(artifactResponse.status!=='200')return;
+   const programResponse=await ready().getCompiledProgram(definition,version);
+   alive();accept(programResponse.status,'200');
+   if(programResponse.status!=='200')return;
+   const artifact=artifactResponse.body,program=programResponse.body;
+   if(program.definition_id!==definition||program.definition_version!==version)fail('incompatible');
+   const {manifest_digest,...manifest}=artifact;
+   const bindings={input_bindings:program.input_bindings,action_bindings:program.action_bindings,alias_table:program.alias_table};
+   const [manifestHash,programHash,bindingsHash]=await Promise.all([manifest,program,bindings].map(value=>digestAutomationValue(value)));
+   alive();
+   if(manifestHash!==manifest_digest||programHash!==artifact.program_digest||bindingsHash!==artifact.bindings_digest)fail('incompatible');
+   const expected=state().publishedVersion;
+   if(expected&&expected.definition_id===definition&&expected.definition_version===version&&
+      (expected.artifact_ref.object_id!==artifact.artifact_id||expected.artifact_ref.digest!==manifest_digest||
+       expected.program_digest!==programHash||expected.bindings_digest!==bindingsHash))fail('incompatible');
+   return {definition_id:definition,definition_version:version,artifact,program,read_at:new Date().toISOString()};
+ }
  async function readSlot(definitionId:string, alive:()=>void) {
   const response=await ready().getActivationSlot(definitionId);
   alive();accept(response.status,'200');
@@ -232,14 +253,22 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
   });},
   readPublication(definition:string,version:string){return action(async alive=>{
    publish({publicationHistory:null,publicationProof:null});if(!id(definition)||!/^[1-9][0-9]{0,19}$/.test(version))fail('invalid_draft');
-   await token(['definition.read'],alive);const artifactResponse=await ready().getPublishedArtifact(definition,version);alive();accept(artifactResponse.status,'200');if(artifactResponse.status!=='200')return;
-   const programResponse=await ready().getCompiledProgram(definition,version);alive();accept(programResponse.status,'200');if(programResponse.status!=='200')return;
-   const artifact=artifactResponse.body,program=programResponse.body;if(program.definition_id!==definition||program.definition_version!==version)fail('incompatible');
-   const {manifest_digest,...manifest}=artifact;
-   const [manifestHash,programHash,bindingsHash]=await Promise.all([digestAutomationValue(manifest),digestAutomationValue(program),digestAutomationValue({input_bindings:program.input_bindings,action_bindings:program.action_bindings,alias_table:program.alias_table})]);alive();
-   if(manifestHash!==manifest_digest||programHash!==artifact.program_digest||bindingsHash!==artifact.bindings_digest)fail('incompatible');
-   const expected=state().publishedVersion;if(expected&&expected.definition_id===definition&&expected.definition_version===version&&(expected.artifact_ref.object_id!==artifact.artifact_id||expected.artifact_ref.digest!==manifest_digest||expected.program_digest!==programHash||expected.bindings_digest!==bindingsHash))fail('incompatible');
-   publish({publicationHistory:{definition_id:definition,definition_version:version,artifact,program,read_at:new Date().toISOString()}});
+   const history=await loadPublication(definition,version,alive);
+   if(history)publish({publicationHistory:history});
+  });},
+  verifyRunPublication(){return action(async alive=>{
+   const current=state();
+   if(!current.runView)return fail('stale');
+   const {record,source,readAt}=current.runView;
+   const view={record,source,readAt};
+   publish({runView:view,activationSlot:current.activationSlot});
+   const history=await loadPublication(record.definition_id,record.definition_version,alive);
+   if(!history)return;
+   if(state().runView!==view)return fail('stale');
+   const ref=record.artifact_ref;
+   if(!sameScope(ref.scope)||ref.kind!=='artifact'||ref.revision!=='1'||
+      ref.object_id!==history.artifact.artifact_id||ref.digest!==history.artifact.manifest_digest)return fail('incompatible');
+   publish({runView:{...view,verifiedProgramDigest:history.artifact.program_digest},activationSlot:current.activationSlot});
   });},
   readPublicationProof(proofId:string){return action(async alive=>{
    publish({publicationProof:null});const history=state().publicationHistory,ref=history?.artifact.proof_refs.find(value=>value.id===proofId);if(!history||!ref)return fail('stale');

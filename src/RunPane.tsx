@@ -45,10 +45,23 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
     <div className="fact"><dt>{copy.definitionId}</dt><dd>{record.definition_id}</dd></div>
     <div className="fact"><dt>{copy.publicationVersion}</dt><dd>{record.definition_version}</dd></div>
     <div className="fact"><dt>{copy.runRevision}</dt><dd>{record.revision}</dd></div>
+    {record.business_state&&<>
+     <div className="fact"><dt>{copy.runBusinessState}</dt><dd>{record.business_state.state_id}</dd></div>
+     <div className="fact"><dt>{copy.runBusinessRevision}</dt><dd>{record.business_state.revision}</dd></div>
+    </>}
+    <div className="fact"><dt>{copy.armGeneration}</dt><dd>{record.arm_generation}</dd></div>
+    <div className="fact"><dt>{copy.activeOperation}</dt><dd>{record.active_operation_id??copy.none}</dd></div>
     <div className="fact"><dt>{copy.activeExecution}</dt><dd>{record.active_execution_id??copy.none}</dd></div>
     <div className="fact"><dt>{copy.lastExecution}</dt><dd>{record.last_execution_id??copy.none}</dd></div>
     <div className="fact"><dt>{copy.pauseLatches}</dt><dd>{record.pause_latches.length}</dd></div>
    </dl>
+   {record.pause_latches.length>0&&<details><summary>{copy.pauseLatchIds}</summary>
+    <ul className="identifier">{record.pause_latches.map(id=><li key={id}><code>{id}</code></li>)}</ul>
+   </details>}
+   <div className="actions"><button className="primary" disabled={state.busy} onClick={()=>void manager.verifyRunPublication()}>{copy.verifyRunPublication}</button></div>
+   {view.verifiedProgramDigest&&<dl className="facts">
+    <div className="fact"><dt>{copy.verifiedRunProgram}</dt><dd>{view.verifiedProgramDigest}</dd></div>
+   </dl>}
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    {view.source==='creation'&&<button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>}
   </div>}

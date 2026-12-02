@@ -66,6 +66,48 @@ try{
  await region.getByText('未布防',{exact:true}).waitFor();
  await region.getByText('不具备',{exact:true}).waitFor();
  await region.getByText(config.run.definition_id,{exact:true}).waitFor();
+ const versionUrl=config.seamerOrigin+'/api/v1/definitions/'+config.run.definition_id+'/versions/'+config.run.definition_version;
+ const artifactRead=page.waitForResponse(result=>result.url()===versionUrl+'/artifact'&&result.request().method()==='GET');
+ const programRead=page.waitForResponse(result=>result.url()===versionUrl+'/program'&&result.request().method()==='GET');
+ await region.getByRole('button',{name:'核验此运行的发布版本'}).click();
+ const artifactResponse=await artifactRead;
+ assert.equal(artifactResponse.status(),200);
+ assert.equal((await programRead).status(),200);
+ const artifact=await artifactResponse.json();
+ assert.equal(artifact.manifest_digest,config.run.artifact_ref.digest);
+ await region.getByText(artifact.program_digest,{exact:true}).waitFor();
+ await region.screenshot({path:path.join(config.output,'verified-run-publication.png')});
+ assert.equal(await page.getByRole('button',{name:'从此版本创建未布防运行'}).count(),0);
+
+ // Display coverage for a paused state machine in addition to the live disarmed run above.
+ const runUrl=config.seamerOrigin+'/api/v1/runs/'+config.run.run_id;
+ const holdId='hold.'+'a'.repeat(90);
+ await page.route(runUrl,async route=>{
+  const original=await route.fetch();
+  assert.equal(original.status(),200);
+  const body=JSON.stringify({...await original.json(),lifecycle:'paused',active_operation_id:'operation.fixture',
+   business_state:{state_id:'scene.wait',revision:'3'},pause_latches:[holdId,'decision.fixture']});
+  await route.fulfill({status:200,headers:{...original.headers(),'content-length':String(Buffer.byteLength(body))},body});
+ });
+ try{
+  await region.getByRole('button',{name:'查询运行'}).click();
+  await region.getByText('scene.wait',{exact:true}).waitFor({timeout:7000}).catch(async error=>{
+   throw new Error('Paused view: '+JSON.stringify({notice:await page.getByRole('alert').allTextContents(),errors}),{cause:error});
+  });
+  await region.getByText('operation.fixture',{exact:true}).waitFor();
+  assert.equal(await region.getByText(artifact.program_digest,{exact:true}).count(),0);
+  await region.getByText('查看暂停锁存标识',{exact:true}).press('Enter');
+  await region.getByText(holdId,{exact:true}).waitFor();
+  await region.getByText('decision.fixture',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'English',exact:true}).click();
+  await page.setViewportSize({width:390,height:844});
+  const paused=page.getByRole('region',{name:'Run status'});
+  await paused.getByText('View pause latch IDs',{exact:true}).waitFor();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await paused.screenshot({path:path.join(config.output,'paused-run-mobile.png')});
+  await page.getByRole('button',{name:'简体中文',exact:true}).click();
+  await page.setViewportSize({width:1440,height:1000});
+ }finally{await page.unroute(runUrl);}
 
  await page.locator('#publication-definition').fill(config.run.definition_id);
  await page.locator('#publication-version').fill(config.run.definition_version);
