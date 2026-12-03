@@ -50,9 +50,10 @@ test('恢复查看绑定暂停执行和原制品，拒绝矛盾的停止决定�
  const f=await fixture();
  Object.assign(f.run,{lifecycle:'paused',active_execution_id:'prior'});
  await f.manager.readRun(f.run.run_id);
- const view={run_id:f.run.run_id,execution_ref:{...f.run.artifact_ref,kind:'execution',object_id:'prior'},run_revision:f.run.revision,
+ const view={review_digest:f.artifact.program_digest,run_id:f.run.run_id,execution_ref:{...f.run.artifact_ref,kind:'execution',object_id:'prior'},run_revision:f.run.revision,
   arm_generation:f.run.arm_generation,slot_revision:'3',artifact_ref:f.run.artifact_ref,mode:'blocked',blockers:['step_stopped'],
   steps:[{step_id:'first',decision:'stop',reason:'effect_unresolved',previous_command_ref:null,parameters_digest:f.artifact.program_digest,evidence_digests:[]}]};
+ f.remote.issueToken=async scopes=>scopes.includes('run.resume')?{status:'403'}:{status:'201'};
  for(const patch of [null,{run_revision:'9'},{execution_ref:{...view.execution_ref,object_id:'other'}},
   {artifact_ref:{...view.artifact_ref,revision:'2'}},{mode:'execute'},{blockers:['protection']},{steps:[{...view.steps[0],reason:'previous_success'}]}]){
   f.remote.getRecoveryReview=async(run,execution,revision)=>{
@@ -63,6 +64,43 @@ test('恢复查看绑定暂停执行和原制品，拒绝矛盾的停止决定�
  }
  f.remote.getRecoveryReview=async()=>({status:'403'});await f.manager.readRecoveryReview();
  assert.equal(f.manager.getSnapshot().notice,'forbidden');assert.equal(f.manager.getSnapshot().runView.recoveryReview,undefined);
+});
+test('人工确认只发送一次，重新登录后按原上下文查回预留',async()=>{
+ const f=await fixture(),{run,manager,remote}=f;
+ Object.assign(run,{lifecycle:'paused',active_execution_id:'prior'});
+ const tokens=[];
+ remote.issueToken=async scopes=>{tokens.push(scopes);return {status:'201',body:{data:{expires_in:60}}};};
+ const plan={run_id:run.run_id,execution_ref:{...run.artifact_ref,kind:'execution',object_id:'prior'},run_revision:run.revision,
+  slot_revision:'3',arm_generation:run.arm_generation,artifact_ref:run.artifact_ref,mode:'execute',blockers:[],
+  review_digest:f.artifact.program_digest,steps:[{step_id:'first',decision:'execute_new',reason:'no_previous_write'}]};
+ remote.getRecoveryReview=async()=>({status:'200',body:plan});
+ let sends=0,receipt,expected;
+ remote.resumeRun=async(id,body)=>{
+  sends++;assert.equal(body.review_digest,plan.review_digest);assert.equal(body.execution_id,'prior');
+  expected=body.context;
+  const request_digest=await hash({operation:'resumeRun',run_id:id,expected_revision:body.expected_revision,
+   execution_id:body.execution_id,review_digest:body.review_digest,context_id:expected.context_id});
+  receipt={run_id:id,operation_id:'reservation',prior_execution_id:'prior',new_execution_id:'reserved-execution',
+   context_id:expected.context_id,committed_run_revision:'2',committed_slot_revision:'4',request_digest,state:'reserved'};
+  throw new Error('reply lost');
+ };
+ await manager.readRun(run.run_id);await manager.readRecoveryReview();
+ const submit=remote.resumeRun;
+ remote.resumeRun=async()=>({status:'409'});
+ await manager.confirmReviewedRecovery();
+ assert.equal(manager.getSnapshot().notice,'recovery_review_stale');
+ assert.equal(manager.getSnapshot().pendingResume,null);
+ assert.equal(manager.getSnapshot().runView.recoveryReview,undefined);
+ remote.resumeRun=submit;
+ await manager.readRecoveryReview();
+ const issued=tokens.length;await manager.confirmReviewedRecovery();
+ assert.equal(sends,1);assert.equal(tokens.length,issued);assert.equal(manager.getSnapshot().session,null);assert.ok([...f.data.keys()].some(key=>key.startsWith('leafseamer.resume.v1:')));
+ await manager.confirmReviewedRecovery();assert.equal(sends,1);
+ const reloaded=createSessionManager(site,f.client,f.storage);await reloaded.login('person','synthetic-password');
+ assert.equal(reloaded.getSnapshot().pendingResume.idempotency_key,expected.idempotency_key);
+ remote.lookupReviewedRecovery=async(id,body)=>{assert.deepEqual(body,expected);assert.equal(id,run.run_id);return {status:'200',body:{result:receipt}};};
+ await reloaded.lookupReviewedRecovery();assert.equal(reloaded.getSnapshot().pendingResume,null);
+ assert.deepEqual(reloaded.getSnapshot().reservation,receipt);assert.equal(sends,1);
 });
 test('执行结果绑定运行、步骤和服务实例，失败时清除原结果',async()=>{
  const f=await fixture();

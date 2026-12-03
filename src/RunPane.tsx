@@ -35,11 +35,11 @@ function ExecutionStepResult({manager,state,copy}:{manager:SessionManager;state:
 }
 
 const reviewLabels={
- zh:{title:'查看恢复计划',blocked:'恢复受阻',execute:'计划包含新执行',reconcile_commit:'仅需结算',retain_success:'保留成功结果',execute_new:'需新执行',stop:'停止',
+ zh:{confirm:'确认并预留恢复',pending:'确认请求已记录，需查询受理结果',lookup:'查询恢复回执',missing:'尚未查到该请求',dismiss:'结束本次查询并重新审阅',reserved:'已预留恢复，新执行尚待单独核准',title:'查看恢复计划',blocked:'恢复受阻',execute:'计划包含新执行',reconcile_commit:'仅需结算',retain_success:'保留成功结果',execute_new:'需新执行',stop:'停止',
   previous_success:'已有成功证据',no_previous_write:'已有证据表明尚未写入',effect_unresolved:'先前效果尚未核清',scheduled_occurrence_not_replayed:'定时场次不能重放',
   protection:'目标保护尚未核实',resources:'资源状态尚未核实',target_coverage:'保护范围未覆盖全部目标',publication:'固定发布版本未通过核验',
   pause_latches:'仍有暂停原因待处理',source_continuity:'来源连续性尚未核实',step_stopped:'有步骤必须停止',basis:'参数摘要与完成证据',parameters:'参数摘要',evidence:'完成证据摘要'},
- en:{title:'Review recovery plan',blocked:'Recovery blocked',execute:'Plan includes new execution',reconcile_commit:'Reconciliation only',retain_success:'Retain prior success',execute_new:'Execute anew',stop:'Stop',
+ en:{confirm:'Confirm and reserve recovery',pending:'Confirmation recorded. Check the reservation receipt.',lookup:'Look up recovery receipt',missing:'Request not found yet',dismiss:'Close lookup and review again',reserved:'Recovery reserved. Starting the new execution requires separate approval.',title:'Review recovery plan',blocked:'Recovery blocked',execute:'Plan includes new execution',reconcile_commit:'Reconciliation only',retain_success:'Retain prior success',execute_new:'Execute anew',stop:'Stop',
   previous_success:'Prior success verified',no_previous_write:'No prior write verified',effect_unresolved:'Prior effect unresolved',scheduled_occurrence_not_replayed:'Scheduled occurrence cannot be replayed',
   protection:'Target protection unverified',resources:'Resource state unverified',target_coverage:'Incomplete target coverage',publication:'Publication unverified',
   pause_latches:'Pause conditions remain',source_continuity:'Source continuity unverified',step_stopped:'One or more steps must stop',basis:'Parameters and completion evidence',parameters:'Parameter digest',evidence:'Completion evidence digests'}
@@ -59,6 +59,7 @@ function RecoveryReview({manager,state,copy}:{manager:SessionManager;state:Snaps
      <p>{words.parameters} · <code>{step.parameters_digest}</code></p>
      {step.evidence_digests.length>0&&<p>{words.evidence} · {step.evidence_digests.join(', ')}</p>}
     </details></li>)}</ol>
+   {plan.mode!=='blocked'&&state.runView?.canConfirmRecovery&&<button disabled={state.busy||!!state.pendingResume} onClick={()=>void manager.confirmReviewedRecovery()}>{words.confirm}</button>}
   </div>}
  </section>;
 }
@@ -66,11 +67,17 @@ function RecoveryReview({manager,state,copy}:{manager:SessionManager;state:Snaps
 export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
  const [runId,setRunId]=useState(()=>state.runView?.record.run_id??'');
  const [definitionId,setDefinitionId]=useState(()=>state.activationSlot?.definition_id??state.draft?.definition_id??'');
+ const words=copy===translations.zh?reviewLabels.zh:reviewLabels.en;
  const slot=state.activationSlot;
  const view=state.runView;
  const record=view?.record;
  return <section className="publication-pane" aria-labelledby="run-heading">
   <h2 id="run-heading">{copy.runStatus}</h2>
+  {state.pendingResume&&<div aria-live="polite"><p>{words.pending} · <code>{state.pendingResume.run_id}</code></p>
+   <button disabled={state.busy} onClick={()=>void manager.lookupReviewedRecovery()}>{words.lookup}</button>
+   {state.resumeNotFound&&<><p>{words.missing}</p><button disabled={state.busy} onClick={()=>manager.dismissMissingReservation()}>{words.dismiss}</button></>}
+  </div>}
+  {state.reservation&&<p role="status">{words.reserved} · <code>{state.reservation.operation_id}</code> · <code>{state.reservation.new_execution_id}</code></p>}
   <form className="command-search" onSubmit={event=>{
    event.preventDefault();
    void manager.readRun(runId.trim());
@@ -134,7 +141,7 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
      </div>;
     })}
    </details>}
-   {record.lifecycle==='paused'&&record.active_execution_id&&<RecoveryReview manager={manager} state={state} copy={copy}/>}
+   {record.lifecycle==='paused'&&record.active_execution_id&&!record.active_operation_id&&<RecoveryReview manager={manager} state={state} copy={copy}/>}
    <ExecutionStepResult key={record.run_id} manager={manager} state={state} copy={copy}/>
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>

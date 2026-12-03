@@ -10,8 +10,10 @@ export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;c
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
 type RecoveryReview=Extract<Results['seamer']['getRecoveryReview'],{status:'200'}>['body'];
+export type ResumeReservation=Extract<Results['seamer']['resumeRun'],{status:'202'}>['body'];
+export type PendingResume=Readonly<{run_id:string;execution_id:string;expected_revision:string;context_id:string;idempotency_key:string;request_digest:string}>;
 type ExecutionStep=Extract<Results['seamer']['getExecutionStep'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;recoveryReview?:RecoveryReview;verifiedProgramDigest?:string;
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;recoveryReview?:RecoveryReview;canConfirmRecovery?:boolean;verifiedProgramDigest?:string;
  verifiedSteps?:ReturnType<typeof publishedStepGroups>}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
@@ -57,8 +59,38 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
  const key=(s:Session)=>'leafseamer.draft-request.v1:'+JSON.stringify([scope?.authority_service_id,scope?.database_instance_id,s.issuer_id,s.issuer_epoch,s.principal_id]);
  const ready=()=>{if(!target||!remote||!state().session)return fail('unavailable');return remote;};
  const directedToken=createDirectedToken({ready,session:()=>state().session,accept});
+ const resumeKey=(session:Session)=>'leafseamer.resume.v1:'+key(session);
+ let resumeCorrupt=false;
+ function persistResume(value:PendingResume|null){
+  const slot=resumeKey(state().session!);
+  try{
+   if(!storage)throw new Error('storage');
+   const raw=value?JSON.stringify(value):null;
+   if(raw===null)storage.removeItem(slot);else storage.setItem(slot,raw);
+   if(storage.getItem(slot)!==raw)throw new Error('storage');
+  }catch{return fail(value?'recovery_unavailable':'recovery_cleanup');}
+  publish({pendingResume:value,resumeNotFound:false});
+ }
+ function restoreResume(session:Session){
+  resumeCorrupt=false;publish({pendingResume:null,reservation:null,resumeNotFound:false});
+  try{
+   const raw=storage?.getItem(resumeKey(session));if(!raw)return;
+   if(raw.length>4096)throw new Error('size');
+   const v=JSON.parse(raw) as PendingResume;
+   if(!exact(v,'context_id,execution_id,expected_revision,idempotency_key,request_digest,run_id')||
+    ![v.context_id,v.execution_id,v.idempotency_key,v.run_id].every(id)||!revision(v.expected_revision)||
+    !/^sha256:[0-9a-f]{64}$/.test(v.request_digest))throw new Error('shape');
+   publish({pendingResume:v});
+  }catch{resumeCorrupt=true;publish({notice:'recovery_unavailable'});}
+ }
+ function adoptReservation(v:ResumeReservation,pending:PendingResume){
+  if(v.state!=='reserved'||v.run_id!==pending.run_id||v.prior_execution_id!==pending.execution_id||
+   v.context_id!==pending.context_id||v.request_digest!==pending.request_digest||v.new_execution_id===v.prior_execution_id||
+   BigInt(v.committed_run_revision)!==BigInt(pending.expected_revision)+1n)return fail('incompatible');
+  persistResume(null);publish({reservation:v,runView:null,activationSlot:null});
+ }
  function restore(session:Session){
-  directedToken.reset();corrupt=false;if(!target)return;
+  directedToken.reset();corrupt=false;if(!target)return;restoreResume(session);
   try{
    const raw=storage?.getItem(key(session));if(!raw)return;if(raw.length>8192)throw new Error('shape');const v=JSON.parse(raw) as DraftRecovery;
    const keys={
@@ -171,14 +203,46 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
   return slot;
  }
  return {restore,api:{
+  confirmReviewedRecovery(){return action(async alive=>{
+   if(resumeCorrupt||state().pendingResume)return fail('recovery_unavailable');
+   const view=state().runView,plan=view?.recoveryReview;
+   if(!view?.canConfirmRecovery||!plan||plan.mode==='blocked'||plan.blockers.length||view.record.active_operation_id||view.record.active_execution_id!==plan.execution_ref.object_id)return fail('stale');
+   await token(['run.read','run.resume','request.create'],alive);
+   const {context}=await writeContext(['resumeRun'],alive);
+   if(!context.operations.includes('resumeRun')||state().runView!==view)return fail('stale');
+   const body={context:{context_id:context.context_id,idempotency_key:crypto.randomUUID()},execution_id:plan.execution_ref.object_id,
+    expected_revision:plan.run_revision,review_digest:plan.review_digest};
+   const request_digest=await digestAutomationValue({operation:'resumeRun',run_id:plan.run_id,context_id:context.context_id,
+    expected_revision:body.expected_revision,execution_id:body.execution_id,review_digest:body.review_digest});alive();
+   const pending={run_id:plan.run_id,execution_id:body.execution_id,expected_revision:body.expected_revision,...body.context,request_digest};
+   persistResume(pending);
+   const {recoveryReview:previous,...record}=view;publish({runView:record,reservation:null});
+   const response=await ready().resumeRun(plan.run_id,body);alive();
+   if(response.status==='409'){persistResume(null);return fail('recovery_review_stale');}
+   accept(response.status,'202');
+   if(response.status==='202')adoptReservation(response.body,pending);
+  });},
+  lookupReviewedRecovery(){return action(async alive=>{
+   const pending=state().pendingResume;if(!pending)return fail('stale');
+   await token(['run.read','request.read'],alive);
+   const {context_id,idempotency_key}=pending;
+   const result=await ready().lookupReviewedRecovery(pending.run_id,{context_id,idempotency_key});alive();accept(result.status,'200');
+   if(result.status!=='200')return;
+   if(result.body.result)adoptReservation(result.body.result,pending);
+   else publish({resumeNotFound:true});
+  });},
+  dismissMissingReservation(){if(!state().busy&&state().pendingResume&&state().resumeNotFound){
+   persistResume(null);publish({runView:null,reservation:null,activationSlot:null});
+  }},
   readRecoveryReview(){return action(async alive=>{
    const current=state().runView;
    if(!current)return fail('stale');
    const {recoveryReview:previous,stepResult:previousStep,...view}=current;
    publish({runView:view,activationSlot:state().activationSlot});
    const run=view.record,execution=run.active_execution_id;
-   if(run.lifecycle!=='paused'||!execution)return fail('stale');
-   await token(['run.read'],alive);
+   if(run.lifecycle!=='paused'||!execution||run.active_operation_id)return fail('stale');
+   const canConfirm=await token(['run.read','run.resume','request.create'],alive,true);
+   if(!canConfirm)await token(['run.read'],alive);
    const response=await ready().getRecoveryReview(run.run_id,execution,run.revision);alive();accept(response.status,'200');
    if(response.status!=='200')return;
    const plan=response.body;
@@ -193,7 +257,7 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
     (plan.mode==='blocked')!==(plan.blockers.length>0)||plan.steps.some(step=>step.decision==='stop')!==plan.blockers.includes('step_stopped')||
     !consistentSteps||plan.mode!=='blocked'&&(plan.mode==='execute')!==plan.steps.some(step=>step.decision==='execute_new')||
     new Set(plan.steps.map(step=>step.step_id)).size!==plan.steps.length)return fail('incompatible');
-   publish({runView:{...view,recoveryReview:plan},activationSlot:state().activationSlot});
+   publish({runView:{...view,recoveryReview:plan,canConfirmRecovery:canConfirm},activationSlot:state().activationSlot});
   });},
   readExecutionStep(executionId:string,stepId:string){return action(async alive=>{
    const current=state().runView;
