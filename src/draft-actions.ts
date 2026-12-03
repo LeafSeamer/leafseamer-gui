@@ -9,8 +9,9 @@ type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
+type RecoveryReview=Extract<Results['seamer']['getRecoveryReview'],{status:'200'}>['body'];
 type ExecutionStep=Extract<Results['seamer']['getExecutionStep'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;verifiedProgramDigest?:string;
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;recoveryReview?:RecoveryReview;verifiedProgramDigest?:string;
  verifiedSteps?:ReturnType<typeof publishedStepGroups>}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
@@ -170,10 +171,34 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
   return slot;
  }
  return {restore,api:{
+  readRecoveryReview(){return action(async alive=>{
+   const current=state().runView;
+   if(!current)return fail('stale');
+   const {recoveryReview:previous,stepResult:previousStep,...view}=current;
+   publish({runView:view,activationSlot:state().activationSlot});
+   const run=view.record,execution=run.active_execution_id;
+   if(run.lifecycle!=='paused'||!execution)return fail('stale');
+   await token(['run.read'],alive);
+   const response=await ready().getRecoveryReview(run.run_id,execution,run.revision);alive();accept(response.status,'200');
+   if(response.status!=='200')return;
+   const plan=response.body;
+   if(state().runView!==view)return fail('stale');
+   const consistentSteps=plan.steps.every(step=>{
+    if(step.decision==='retain_success')return step.reason==='previous_success';
+    if(step.decision==='execute_new')return step.reason==='no_previous_write';
+    return step.reason==='effect_unresolved'||step.reason==='scheduled_occurrence_not_replayed';
+   });
+   if(plan.run_id!==run.run_id||plan.run_revision!==run.revision||plan.arm_generation!==run.arm_generation||
+    plan.execution_ref.object_id!==execution||!sameScope(plan.execution_ref.scope)||!sameArtifact(plan.artifact_ref,run.artifact_ref)||
+    (plan.mode==='blocked')!==(plan.blockers.length>0)||plan.steps.some(step=>step.decision==='stop')!==plan.blockers.includes('step_stopped')||
+    !consistentSteps||plan.mode!=='blocked'&&(plan.mode==='execute')!==plan.steps.some(step=>step.decision==='execute_new')||
+    new Set(plan.steps.map(step=>step.step_id)).size!==plan.steps.length)return fail('incompatible');
+   publish({runView:{...view,recoveryReview:plan},activationSlot:state().activationSlot});
+  });},
   readExecutionStep(executionId:string,stepId:string){return action(async alive=>{
    const current=state().runView;
    if(!current)return fail('stale');
-   const {stepResult:previous,...view}=current;
+   const {stepResult:previous,recoveryReview:previousReview,...view}=current;
    publish({runView:view,activationSlot:state().activationSlot});
    try{validateAutomationModel('LifecycleId',executionId);validateAutomationModel('LifecycleId',stepId);}catch{return fail('invalid_execution_step');}
    await token(['run.read'],alive);

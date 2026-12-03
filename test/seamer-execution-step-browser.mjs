@@ -43,6 +43,19 @@ try{
  await section.screenshot({path:path.join(config.output,'execution-step.png')});
  await read('absent.'+crypto.randomUUID(),404);
  assert.equal(await section.locator('.facts').count(),0);
+ const recovery=pane.getByRole('region',{name:'查看恢复计划'});
+ const reviewResponse=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/executions/'+execution_id+'/recovery-review')&&r.request().method()==='GET');
+ await recovery.getByRole('button',{name:'查看恢复计划'}).click();
+ const reviewed=await reviewResponse;assert.equal(reviewed.status(),200);
+ assert.equal(await reviewed.request().headerValue('cookie'),null);
+ const plan=await reviewed.json();
+ assert.equal(plan.run_id,run_id);assert.equal(plan.execution_ref.object_id,execution_id);
+ assert.equal(plan.run_revision,new URL(reviewed.url()).searchParams.get('expected_run_revision'));
+ const item=plan.steps.find(entry=>entry.step_id===step_id);assert.ok(item);
+ await recovery.getByText(step_id,{exact:true}).waitFor();
+ await recovery.getByText(({stop:'停止',retain_success:'保留成功结果',execute_new:'需新执行'})[item.decision],{exact:true}).waitFor();
+ await recovery.getByText(({previous_success:'已有成功证据',no_previous_write:'已有证据表明尚未写入',effect_unresolved:'先前效果尚未核清',scheduled_occurrence_not_replayed:'定时场次不能重放'})[item.reason],{exact:true}).waitFor();
+ await recovery.screenshot({path:path.join(config.output,'recovery-review.png')});
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({record_ref:config.result.terminal.record_ref,cleared:true}));
 }finally{await browser.close();}

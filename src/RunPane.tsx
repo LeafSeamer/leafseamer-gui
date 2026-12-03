@@ -34,6 +34,35 @@ function ExecutionStepResult({manager,state,copy}:{manager:SessionManager;state:
  </section>;
 }
 
+const reviewLabels={
+ zh:{title:'查看恢复计划',blocked:'恢复受阻',execute:'计划包含新执行',reconcile_commit:'仅需结算',retain_success:'保留成功结果',execute_new:'需新执行',stop:'停止',
+  previous_success:'已有成功证据',no_previous_write:'已有证据表明尚未写入',effect_unresolved:'先前效果尚未核清',scheduled_occurrence_not_replayed:'定时场次不能重放',
+  protection:'目标保护尚未核实',resources:'资源状态尚未核实',target_coverage:'保护范围未覆盖全部目标',publication:'固定发布版本未通过核验',
+  pause_latches:'仍有暂停原因待处理',source_continuity:'来源连续性尚未核实',step_stopped:'有步骤必须停止',basis:'参数摘要与完成证据',parameters:'参数摘要',evidence:'完成证据摘要'},
+ en:{title:'Review recovery plan',blocked:'Recovery blocked',execute:'Plan includes new execution',reconcile_commit:'Reconciliation only',retain_success:'Retain prior success',execute_new:'Execute anew',stop:'Stop',
+  previous_success:'Prior success verified',no_previous_write:'No prior write verified',effect_unresolved:'Prior effect unresolved',scheduled_occurrence_not_replayed:'Scheduled occurrence cannot be replayed',
+  protection:'Target protection unverified',resources:'Resource state unverified',target_coverage:'Incomplete target coverage',publication:'Publication unverified',
+  pause_latches:'Pause conditions remain',source_continuity:'Source continuity unverified',step_stopped:'One or more steps must stop',basis:'Parameters and completion evidence',parameters:'Parameter digest',evidence:'Completion evidence digests'}
+};
+function RecoveryReview({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
+ const words=copy===translations.zh?reviewLabels.zh:reviewLabels.en;
+ const plan=state.runView?.recoveryReview;
+ return <section aria-label={words.title}>
+  <button disabled={state.busy} onClick={()=>void manager.readRecoveryReview()}>{words.title}</button>
+  {plan&&<div aria-live="polite">
+   <h3>{words[plan.mode]}</h3>
+   {plan.blockers.length>0&&<ul>{plan.blockers.map(item=><li key={item}>{words[item]}</li>)}</ul>}
+   <p>{copy.runRevision} {plan.run_revision} · {copy.slotRevision} {plan.slot_revision} · {copy.armGeneration} {plan.arm_generation}</p>
+   <ol>{plan.steps.map(step=><li key={step.step_id}><code>{step.step_id}</code> · <strong>{words[step.decision]}</strong> · <span>{words[step.reason]}</span>
+    <details className="identifier"><summary>{words.basis}</summary>
+     {step.previous_command_ref&&<p>{copy.commandId} · <code>{step.previous_command_ref.object_id}</code></p>}
+     <p>{words.parameters} · <code>{step.parameters_digest}</code></p>
+     {step.evidence_digests.length>0&&<p>{words.evidence} · {step.evidence_digests.join(', ')}</p>}
+    </details></li>)}</ol>
+  </div>}
+ </section>;
+}
+
 export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
  const [runId,setRunId]=useState(()=>state.runView?.record.run_id??'');
  const [definitionId,setDefinitionId]=useState(()=>state.activationSlot?.definition_id??state.draft?.definition_id??'');
@@ -105,6 +134,7 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
      </div>;
     })}
    </details>}
+   {record.lifecycle==='paused'&&record.active_execution_id&&<RecoveryReview manager={manager} state={state} copy={copy}/>}
    <ExecutionStepResult key={record.run_id} manager={manager} state={state} copy={copy}/>
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>

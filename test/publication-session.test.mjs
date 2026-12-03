@@ -46,6 +46,24 @@ test('已发布步骤保留并行分组、转换身份和阶段顺序',()=>{
  assert.deepEqual(groups.map(g=>[g.transitionId,g.from,g.to,g.phase,g.steps[0].id]),[
   ['show','idle','live','exit','wait'],['show','idle','live','enter','switch']]);
 });
+test('恢复查看绑定暂停执行和原制品，拒绝矛盾的停止决定并清除失效结果',async()=>{
+ const f=await fixture();
+ Object.assign(f.run,{lifecycle:'paused',active_execution_id:'prior'});
+ await f.manager.readRun(f.run.run_id);
+ const view={run_id:f.run.run_id,execution_ref:{...f.run.artifact_ref,kind:'execution',object_id:'prior'},run_revision:f.run.revision,
+  arm_generation:f.run.arm_generation,slot_revision:'3',artifact_ref:f.run.artifact_ref,mode:'blocked',blockers:['step_stopped'],
+  steps:[{step_id:'first',decision:'stop',reason:'effect_unresolved',previous_command_ref:null,parameters_digest:f.artifact.program_digest,evidence_digests:[]}]};
+ for(const patch of [null,{run_revision:'9'},{execution_ref:{...view.execution_ref,object_id:'other'}},
+  {artifact_ref:{...view.artifact_ref,revision:'2'}},{mode:'execute'},{blockers:['protection']},{steps:[{...view.steps[0],reason:'previous_success'}]}]){
+  f.remote.getRecoveryReview=async(run,execution,revision)=>{
+   assert.deepEqual([run,execution,revision],[view.run_id,'prior',view.run_revision]);return {status:'200',body:{...view,...patch}};
+  };
+  await f.manager.readRecoveryReview();
+  assert.deepEqual(f.manager.getSnapshot().runView.recoveryReview,patch?undefined:view);
+ }
+ f.remote.getRecoveryReview=async()=>({status:'403'});await f.manager.readRecoveryReview();
+ assert.equal(f.manager.getSnapshot().notice,'forbidden');assert.equal(f.manager.getSnapshot().runView.recoveryReview,undefined);
+});
 test('执行结果绑定运行、步骤和服务实例，失败时清除原结果',async()=>{
  const f=await fixture();
  await f.manager.readRun(f.run.run_id);
