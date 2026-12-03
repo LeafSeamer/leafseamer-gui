@@ -27,7 +27,7 @@ function ExecutionStepResult({manager,state,copy}:{manager:SessionManager;state:
    [copy.commandId,result.command_ref?.object_id??copy.noStepEvidence],[copy.commandOutcome,show(result.terminal?.outcome??null)],
    [copy.commandEffect,show(result.terminal?.effect_status??null)],[copy.commandResources,show(result.terminal?.resource_status??null)],
    [copy.stepTerminalRevision,result.terminal?.record_ref.revision??copy.noStepEvidence],[copy.stepTerminalDigest,result.terminal?.record_ref.digest??copy.noStepEvidence],
-   [copy.commandReason,show(result.terminal?.reason_code??null)],[copy.stepProtection,result.protection??copy.none],
+   [copy.commandReason,show(result.terminal?.reason_code??null)],[copy.stepProtection,result.protection==='recovery_start_window_closed'?copy.recoveryWindowClosed:result.protection??copy.none],
    [copy.stepCompleted,flag(result.completion_recorded)],[copy.stepReconcile,flag(result.reconciliation_required)],
    [copy.stepRecovery,result.recovery_decision??copy.none]
   ].map(([label,value])=><div className="fact" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
