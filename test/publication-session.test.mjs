@@ -102,6 +102,41 @@ test('人工确认只发送一次，重新登录后按原上下文查回预留',
  await reloaded.lookupReviewedRecovery();assert.equal(reloaded.getSnapshot().pendingResume,null);
  assert.deepEqual(reloaded.getSnapshot().reservation,receipt);assert.equal(sends,1);
 });
+test('仅结算回包丢失后按原上下文查回业务状态',async()=>{
+ const f=await fixture(),{run,manager,remote}=f;
+ Object.assign(run,{lifecycle:'paused',active_execution_id:'recovery',active_operation_id:'operation',
+  business_state:{state_id:'idle',revision:'1'}});
+ const evidence=f.artifact.program_digest,plan={run_id:run.run_id,execution_id:'recovery',run_revision:run.revision,
+  review_digest:evidence,business_state_before:run.business_state,business_state_after:{state_id:'live',revision:'2'},
+  steps:[{step_id:'change',decision:'execute_new',evidence_digest:evidence,release_digest:evidence}]};
+ remote.reviewRecoverySettlement=async(id,input)=>{
+  assert.equal(id,run.run_id);assert.equal(input.execution_id,'recovery');assert.equal(input.context_id,'context');
+  return {status:'200',body:plan};
+ };
+ let sent=null;
+ remote.settleRecoveryExecution=async(id,body)=>{
+  assert.equal(id,run.run_id);assert.equal(sent,null);assert.equal(body.review_digest,evidence);
+  sent=body;
+  throw Error('reply lost');
+ };
+ await manager.readRun(run.run_id);await manager.readSettlement();
+ assert.equal(manager.getSnapshot().runView.settlement.plan.steps[0].release_digest,evidence);
+ await manager.confirmSettlement();
+ assert.equal(manager.getSnapshot().session,null);
+ await manager.confirmSettlement();
+ assert.deepEqual(Object.keys([...f.data.values()].map(JSON.parse).at(-1)).sort(),
+  ['context_id','execution_id','expected_revision','idempotency_key','run_id']);
+ const receipt={run_id:run.run_id,execution_id:'recovery',run_revision:'2',business_state:plan.business_state_after,commit_digest:evidence};
+ remote.lookupRecoverySettlement=async(id,context)=>{
+  assert.equal(id,run.run_id);assert.deepEqual(context,sent.context);
+  return {status:'200',body:{result:receipt}};
+ };
+ const reloaded=createSessionManager(site,f.client,f.storage);await reloaded.login('person','synthetic-password');
+ assert.equal(reloaded.getSnapshot().pendingSettlement.idempotency_key,sent.context.idempotency_key);
+ await reloaded.lookupSettlement();
+ assert.equal(reloaded.getSnapshot().pendingSettlement,null);
+ assert.deepEqual(reloaded.getSnapshot().settlementReceipt,receipt);
+});
 test('执行结果绑定运行、步骤和服务实例，失败时清除原结果',async()=>{
  const f=await fixture();
  await f.manager.readRun(f.run.run_id);

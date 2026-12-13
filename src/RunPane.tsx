@@ -34,6 +34,10 @@ function ExecutionStepResult({manager,state,copy}:{manager:SessionManager;state:
  </section>;
 }
 
+const settlementLabels={
+ zh:{review:'重新审阅结算',confirm:'仅提交业务状态',hint:'请在原恢复窗口结束后重新登录，再核对每个步骤的成功与释放证据。',from:'当前业务状态',to:'结算后业务状态',effect:'成功证据',release:'释放证据',lookup:'查询结算回执',complete:'业务状态已结算',empty:'无业务状态'},
+ en:{review:'Review settlement',confirm:'Commit business state only',hint:'Sign in again after the recovery window closes, then review each step and its release evidence.',from:'Current business state',to:'Business state after settlement',effect:'Success evidence',release:'Release evidence',lookup:'Look up settlement receipt',complete:'Business state committed',empty:'No business state'}
+};
 const reviewLabels={
  zh:{confirm:'确认并预留恢复',pending:'确认请求已记录，需查询受理结果',lookup:'查询恢复回执',missing:'尚未查到该请求',dismiss:'结束本次查询并重新审阅',reserved:'已预留恢复，新执行尚待单独核准',title:'查看恢复计划',blocked:'恢复受阻',execute:'计划包含新执行',reconcile_commit:'仅需结算',retain_success:'保留成功结果',execute_new:'需新执行',stop:'停止',
   previous_success:'已有成功证据',no_previous_write:'已有证据表明尚未写入',effect_unresolved:'先前效果尚未核清',scheduled_occurrence_not_replayed:'定时场次不能重放',
@@ -73,6 +77,9 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
  const record=view?.record;
  return <section className="publication-pane" aria-labelledby="run-heading">
   <h2 id="run-heading">{copy.runStatus}</h2>
+  {state.settlementReceipt&&<p role="status">{settlementLabels[copy===translations.zh?'zh':'en'].complete} · <code>{state.settlementReceipt.execution_id}</code> · {copy.runRevision} {state.settlementReceipt.run_revision}</p>}
+  {state.pendingSettlement&&<div><button disabled={state.busy} onClick={()=>void manager.lookupSettlement()}>{settlementLabels[copy===translations.zh?'zh':'en'].lookup}</button>
+   {state.settlementMissing&&<><p>{words.missing}</p><button disabled={state.busy} onClick={()=>manager.dismissMissingSettlement()}>{words.dismiss}</button></>}</div>}
   {state.pendingResume&&<div aria-live="polite"><p>{words.pending} · <code>{state.pendingResume.run_id}</code></p>
    <button disabled={state.busy} onClick={()=>void manager.lookupReviewedRecovery()}>{words.lookup}</button>
    {state.resumeNotFound&&<><p>{words.missing}</p><button disabled={state.busy} onClick={()=>manager.dismissMissingReservation()}>{words.dismiss}</button></>}
@@ -142,9 +149,24 @@ export function RunPane({manager,state,copy}:{manager:SessionManager;state:Snaps
     })}
    </details>}
    {record.lifecycle==='paused'&&record.active_execution_id&&!record.active_operation_id&&<RecoveryReview manager={manager} state={state} copy={copy}/>}
+   {record.lifecycle==='paused'&&record.active_execution_id&&record.active_operation_id&&!state.pendingSettlement&&
+    <SettlementReview manager={manager} state={state} copy={copy}/>}
    <ExecutionStepResult key={record.run_id} manager={manager} state={state} copy={copy}/>
    <p className="muted">{view.source==='creation'?copy.runCreationReceipt:copy.lastRead} <time dateTime={view.readAt}>{new Date(view.readAt).toLocaleString()}</time></p>
    <button disabled={state.busy} onClick={()=>{setRunId(record.run_id);void manager.readRun(record.run_id);}}>{copy.readCurrentRun}</button>
   </div>}
+ </section>;
+}
+
+function SettlementReview({manager,state,copy}:{manager:SessionManager;state:Snapshot;copy:Copy}){
+ const words=settlementLabels[copy===translations.zh?'zh':'en'],plan=state.runView?.settlement?.plan;
+ const label=(business:{state_id:string;revision:string}|null)=>business?`${business.state_id} · ${copy.runBusinessRevision} ${business.revision}`:words.empty;
+ return <section aria-label={words.review}><p>{words.hint}</p>
+  <button disabled={state.busy} onClick={()=>void manager.readSettlement()}>{words.review}</button>
+  {plan&&<div aria-live="polite"><p>{words.from} · {label(plan.business_state_before)}</p><p>{words.to} · {label(plan.business_state_after)}</p>
+   <ol>{plan.steps.map(step=><li key={step.step_id}><code>{step.step_id}</code>
+    <p>{words.effect} · <code>{step.evidence_digest}</code></p>
+    {step.release_digest&&<p>{words.release} · <code>{step.release_digest}</code></p>}</li>)}</ol>
+   <button disabled={state.busy} onClick={()=>void manager.confirmSettlement()}>{words.confirm}</button></div>}
  </section>;
 }

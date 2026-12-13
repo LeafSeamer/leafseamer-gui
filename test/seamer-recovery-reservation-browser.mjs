@@ -23,6 +23,24 @@ try{
  const pane=page.getByRole('region',{name:'运行状态'});
  await pane.locator('#run-id').fill(run_id);
  await pane.getByRole('button',{name:'查询运行',exact:true}).click();
+ if(config.query.settlement){
+  const panel=pane.getByRole('region',{name:'重新审阅结算'});
+  const [read]=await Promise.all([page.waitForResponse(r=>r.url()===runUrl+'/settlement/review'&&r.request().method()==='POST'),
+   panel.getByRole('button',{name:'重新审阅结算'}).click()]);
+  assert.equal(read.status(),200,await read.text());
+  const plan=await read.json();assert.equal(plan.execution_id,execution_id);
+  assert.equal(plan.steps.length,1);assert.ok(plan.steps[0].release_digest);
+  await panel.getByText(plan.steps[0].release_digest,{exact:true}).waitFor();
+  const [saved]=await Promise.all([page.waitForResponse(r=>r.url()===runUrl+'/settlement'&&r.request().method()==='POST'),
+   panel.getByRole('button',{name:'仅提交业务状态'}).click()]);
+  assert.equal(saved.status(),200,await saved.text());const receipt=await saved.json();
+  assert.equal(receipt.execution_id,execution_id);assert.equal(receipt.run_id,run_id);
+  assert.ok(await saved.request().headerValue('x-csrf-token'));assert.equal(await saved.request().headerValue('cookie'),null);
+  assert.equal(saved.request().postDataJSON().review_digest,plan.review_digest);
+  await pane.getByRole('status').filter({hasText:execution_id}).waitFor();
+  assert.equal(submissions.length,0);assert.deepEqual(errors,[]);
+  console.log(JSON.stringify(receipt));
+ }else{
  const review=pane.getByRole('region',{name:'查看恢复计划'});
  const waiting=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().startsWith(runUrl+'/executions/'+execution_id+'/recovery-review?'));
  await review.getByRole('button',{name:'查看恢复计划'}).click();
@@ -43,4 +61,5 @@ try{
  const status=pane.getByRole('status').filter({hasText:receipt.operation_id});
  await status.waitFor();fs.mkdirSync(config.output,{recursive:true});await status.screenshot({path:path.join(config.output,'recovery-reservation.png')});
  assert.deepEqual(errors,[]);console.log(JSON.stringify(receipt));
+ }
 }finally{await browser.close();}

@@ -9,11 +9,14 @@ type UpdateOperation='updateDraft'|'updateDefinitionMetadata';
 export type DraftConflict=Readonly<{operation:UpdateOperation;base:DraftRecord;current:DraftRecord|null}>;
 type RunRecord=Extract<Results['seamer']['getRun'],{status:'200'}>['body'];
 export type ActivationSlot=Extract<Results['seamer']['getActivationSlot'],{status:'200'}>['body'];
+export type SettlementReceipt=Extract<Results['seamer']['settleRecoveryExecution'],{status:'200'}>['body'];
+type SettlementReview=Extract<Results['seamer']['reviewRecoverySettlement'],{status:'200'}>['body'];
+export type SettlementRequest=Readonly<{run_id:string;execution_id:string;expected_revision:string;context_id:string;idempotency_key:string}>;
 type RecoveryReview=Extract<Results['seamer']['getRecoveryReview'],{status:'200'}>['body'];
 export type ResumeReservation=Extract<Results['seamer']['resumeRun'],{status:'202'}>['body'];
 export type PendingResume=Readonly<{run_id:string;execution_id:string;expected_revision:string;context_id:string;idempotency_key:string;request_digest:string}>;
 type ExecutionStep=Extract<Results['seamer']['getExecutionStep'],{status:'200'}>['body'];
-export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';stepResult?:ExecutionStep;recoveryReview?:RecoveryReview;canConfirmRecovery?:boolean;verifiedProgramDigest?:string;
+export type RunView=Readonly<{record:RunRecord;readAt:string;source:'query'|'creation';settlement?:{plan:SettlementReview;request:SettlementRequest};stepResult?:ExecutionStep;recoveryReview?:RecoveryReview;canConfirmRecovery?:boolean;verifiedProgramDigest?:string;
  verifiedSteps?:ReturnType<typeof publishedStepGroups>}>;
 type Content=Inputs['seamer']['createDefinition']['body']['content'];
 type Metadata=Inputs['seamer']['createDefinition']['body']['metadata'];
@@ -89,8 +92,34 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
    BigInt(v.committed_run_revision)!==BigInt(pending.expected_revision)+1n)return fail('incompatible');
   persistResume(null);publish({reservation:v,runView:null,activationSlot:null});
  }
+ const settlementKey=(session:Session)=>'leafseamer.settlement.v1:'+key(session);
+ function rememberSettlement(value:SettlementRequest|null){
+  const slot=settlementKey(state().session!),raw=value===null?null:JSON.stringify(value);
+  try{
+   if(!storage)throw Error('storage');
+   if(raw===null)storage.removeItem(slot);else storage.setItem(slot,raw);
+   if(storage.getItem(slot)!==raw)throw Error('storage');
+  }catch{return fail(value?'recovery_unavailable':'recovery_cleanup');}
+  publish({pendingSettlement:value,settlementMissing:false});
+ }
+ function restoreSettlement(session:Session){
+  publish({pendingSettlement:null,settlementReceipt:null,settlementMissing:false});
+  try{
+   const raw=storage?.getItem(settlementKey(session));if(!raw)return;
+   if(raw.length>4096)throw Error('size');
+   const v=JSON.parse(raw) as SettlementRequest;
+   if(!exact(v,'context_id,execution_id,expected_revision,idempotency_key,run_id')||
+    ![v.run_id,v.execution_id,v.context_id,v.idempotency_key].every(id)||!revision(v.expected_revision))throw Error('shape');
+   publish({pendingSettlement:v});
+  }catch{resumeCorrupt=true;publish({notice:'recovery_unavailable'});}
+ }
+ function adoptSettlement(receipt:SettlementReceipt,pending:SettlementRequest){
+  if(receipt.run_id!==pending.run_id||receipt.execution_id!==pending.execution_id||
+   BigInt(receipt.run_revision)!==BigInt(pending.expected_revision)+1n)return fail('incompatible');
+  rememberSettlement(null);publish({settlementReceipt:receipt,runView:null});
+ }
  function restore(session:Session){
-  directedToken.reset();corrupt=false;if(!target)return;restoreResume(session);
+  directedToken.reset();corrupt=false;if(!target)return;restoreResume(session);restoreSettlement(session);
   try{
    const raw=storage?.getItem(key(session));if(!raw)return;if(raw.length>8192)throw new Error('shape');const v=JSON.parse(raw) as DraftRecovery;
    const keys={
@@ -203,6 +232,44 @@ export function createDraftActions({site,client,storage,state,publish,action,acc
   return slot;
  }
  return {restore,api:{
+  readSettlement(){return action(async alive=>{
+   const view=state().runView,record=view?.record;
+   if(resumeCorrupt||state().pendingSettlement||!view||record?.lifecycle!=='paused'||!record.active_execution_id||!record.active_operation_id)return fail('stale');
+   const {settlement:previous,...current}=view;publish({runView:current,settlementReceipt:null});
+   await token(['request.create','run.read','run.resume'],alive);
+   const {context}=await writeContext(['settleRecoveryExecution'],alive);
+   const query={execution_id:record.active_execution_id,expected_revision:record.revision,context_id:context.context_id};
+   const result=await ready().reviewRecoverySettlement(record.run_id,query);alive();accept(result.status,'200');
+   if(result.status!=='200')return;
+   const plan=result.body;
+   if(state().runView!==current||plan.run_id!==record.run_id||plan.execution_id!==query.execution_id||plan.run_revision!==query.expected_revision||
+    plan.business_state_before?.state_id!==record.business_state?.state_id||plan.business_state_before?.revision!==record.business_state?.revision||
+    new Set(plan.steps.map(step=>step.step_id)).size!==plan.steps.length)return fail('incompatible');
+   publish({runView:{...current,settlement:{plan,request:{...query,run_id:record.run_id,idempotency_key:crypto.randomUUID()}}}});
+  });},
+  confirmSettlement(){return action(async alive=>{
+   const view=state().runView,review=view?.settlement;
+   if(!view||!review||state().pendingSettlement||resumeCorrupt)return fail('stale');
+   const {plan,request}=review,{execution_id,expected_revision,context_id,idempotency_key}=request;
+   rememberSettlement(request);
+   const {settlement:previous,...current}=view;publish({runView:current});
+   const result=await ready().settleRecoveryExecution(request.run_id,{execution_id,expected_revision,context:{context_id,idempotency_key},review_digest:plan.review_digest});
+   alive();
+   if(result.status==='409'){rememberSettlement(null);return fail('recovery_review_stale');}
+   accept(result.status,'200');
+   if(result.status==='200')adoptSettlement(result.body,request);
+  });},
+  lookupSettlement(){return action(async alive=>{
+   const pending=state().pendingSettlement;if(!pending)return fail('stale');
+   await token(['run.read','request.read'],alive);
+   const {context_id,idempotency_key}=pending;
+   const response=await ready().lookupRecoverySettlement(pending.run_id,{context_id,idempotency_key});
+   alive();accept(response.status,'200');
+   if(response.status==='200'){
+    if(response.body.result)adoptSettlement(response.body.result,pending);else publish({settlementMissing:true});
+   }
+  });},
+  dismissMissingSettlement(){if(!state().busy&&state().pendingSettlement&&state().settlementMissing){rememberSettlement(null);publish({runView:null});}},
   confirmReviewedRecovery(){return action(async alive=>{
    if(resumeCorrupt||state().pendingResume)return fail('recovery_unavailable');
    const view=state().runView,plan=view?.recoveryReview;
