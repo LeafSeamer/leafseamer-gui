@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {actionSteps,applyActionEdit,checkParameterBindings,selectedActionSources,parseParameterJson} from '../src/action-editor.ts';
+import {actionSteps,applyActionEdit,approvedCutScenes,checkParameterBindings,selectedActionSources,parseParameterJson} from '../src/action-editor.ts';
 import {registered} from '../../leafseamer-controller/test/fixtures/device-bindings.mjs';
 import {source,ref} from '../../leafseamer/test/automation-program-fixture.mjs';
 import {compileProgram} from '../../leafseamer/dist/automation-compiler.mjs';
@@ -10,6 +10,30 @@ function fixture(t){
  const action=bundle.bindings.find(b=>b.kind==='action'),input=bundle.bindings.find(b=>b.kind==='input'),binding={target_pointer:'/value',value:{kind:'ref',binding_id:input.binding_id,source:'observation',pointer:'/value'}};
  return {bundle,model,state,content,action,input,binding,text:JSON.stringify(content)};
 }
+test('隔离 Cut 只采用本次批准的完整静态场景，不接受旧目录、动态替换或跨设备引用',t=>{
+ const {text,state,content}=fixture(t);
+ const bundle=state.bindingApproval.bundle=structuredClone(state.bindingApproval.bundle);
+ const action=bundle.bindings.find(b=>b.kind==='action'),registration=bundle.registration;
+ const collection_ref=crypto.randomUUID();
+ Object.assign(action.value,{capability_id:'obs.program_scene.set',parameter_slots:[],registration_ref:{...action.value.registration_ref,id:'source-'+collection_ref}});
+ const refs=['a','b'].map(hex=>({collection_ref,collection_generation:'1',catalog_revision:'1',binding_revision:'2',scene_id:'scene_'+hex.repeat(64)}));
+ Object.assign(registration,{registration_id:'source-'+collection_ref,qualification:{qualification:'fixed_obs_cut_catalog/1'},
+  capability_id:action.value.capability_id,device_id:action.value.device_id,parameter_scope:'all_allowed_parameters',scene_refs:refs});
+ const path=actionSteps(content)[0].path;
+ const edit=(parameters,parameter_bindings=[])=>applyActionEdit(text,state,path,{action_binding_id:action.binding_id,parameters:JSON.stringify(parameters),parameter_bindings});
+ assert.deepEqual(approvedCutScenes(state,action),refs);
+ for(const scene_ref of refs)assert.deepEqual(JSON.parse(edit({scene_ref})).program.groups[0].steps[0].parameters,{scene_ref});
+ for(const parameters of [{},{scene_ref:{...refs[0],catalog_revision:'2'}},{scene_ref:{...refs[0],collection_ref:crypto.randomUUID()}},
+  {scene_ref:{...refs[0],scene_id:'scene_'+'c'.repeat(64)}},{scene_ref:refs[0],other:true}]){
+  assert.throws(()=>edit(parameters),{code:'actionEditSource'});
+ }
+ assert.throws(()=>edit({scene_ref:refs[0]},[{target_pointer:'/scene_ref/scene_id',value:{kind:'literal',value:refs[1].scene_id}}]),{code:'actionEditSource'});
+ for(const patch of [{scene_refs:[refs[0],refs[0]]},{scene_refs:null},{device_id:'other'},{registration_id:'source-other'}]){
+  bundle.registration={...registration,...patch};
+  assert.deepEqual(approvedCutScenes(state,action),[]);
+  assert.throws(()=>edit({scene_ref:refs[0]}),{code:'actionEditSource'});
+ }
+});
 test('规则动作参数只改目标步骤并保留其余字段，实际编译器接纳相同投影类型',t=>{
  const f=fixture(t),entry=actionSteps(f.content)[0],edit={action_binding_id:f.action.binding_id,parameters:'{"value":3}',parameter_bindings:[f.binding]};
  const result=JSON.parse(applyActionEdit(f.text,f.state,entry.path,edit)),step=result.program.groups[0].steps[0];
