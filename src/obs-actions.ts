@@ -1,4 +1,5 @@
 import {prepareManualCommand} from '@leafseamer/sdk';
+import {digestAutomationValue} from '@leafseamer/sdk/automation-program';
 import type {BrowserSessionClient, Inputs, PreparedManualCommand, Results} from '@leafseamer/sdk';
 import {samePrincipal} from './control-actions.ts';
 import type {RecoveryStorage} from './control-actions.ts';
@@ -13,6 +14,11 @@ export type ObsCommand = Readonly<{saved:Saved; phase:'unknown'|'not_found'|'acc
 const actionId = 'obs.program_scene.set';
 const writeScopes = ['device.read','control.read','device.command','command.read','request.create'];
 const canRead = (session:Session|null,scope:string) => session?.permissions.includes(scope) === true;
+export function canConfirmObsScenes(state:Snapshot){
+ const catalog=state.obsCatalog;
+ return catalog?.status==='unconfirmed'&&catalog.device_id===state.selected&&catalog.binding_revision==='1'&&
+  catalog.entries.length>0&&canRead(state.session,'device.read')&&canRead(state.session,'extension.manage');
+}
 const availableAction = (state:Snapshot) => state.capabilities?.devices.find(device=>device.device_id===state.selected&&device.connection_state==='ready')
   ?.actions.find(action=>action.action_id===actionId&&action.capability_version==='1.0.0'&&action.completion.supported.includes('effect_verified'));
 const hasControl = (state:Snapshot) => state.control?.device_id===state.selected&&state.control?.mode==='manual'&&
@@ -112,6 +118,26 @@ export function createObsActions({site,client,storage,state,publish,action,token
       const catalog=await readCatalog(device.device_id,alive);
       if(control)await readControl(device.device_id,alive);
       publish({obsCatalog:catalog,capabilities:data,capabilitiesReadAt:new Date().toISOString()});
+    });},
+    confirmObsScenes(reviewed:SceneCatalog){return action(async alive=>{
+      const current=state();
+      if(!canConfirmObsScenes(current)||reviewed!==current.obsCatalog)return fail('stale');
+      const device=reviewed.device_id;
+      // 任一环节失败都须重新读取。确认仅改变目录绑定，不能沿用先前控制状态。
+      publish({obsCatalog:null,control:null});
+      await token(['device.read','extension.manage'],alive);
+      const expected=await digestAutomationValue(reviewed);alive();
+      const latest=await readCatalog(device,alive);
+      const digest=await digestAutomationValue(latest);alive();
+      if(digest!==expected||state().selected!==device)return fail('stale');
+      const response=await client.confirmSceneCatalog(device,{request_id:crypto.randomUUID(),expected_catalog_digest:expected});
+      alive();accept(response.status,'200');
+      if(response.status!=='200')return;
+      const {data}=response.body;
+      const approved=await digestAutomationValue({...reviewed,status:'ready',binding_revision:'2'});
+      const actual=await digestAutomationValue(data);alive();
+      if(response.body.service_id!==site.service_id||actual!==approved)return fail('incompatible');
+      publish({obsCatalog:data});
     });},
     submitObsCut(sceneId:string){return action(async alive=>{
       const current=state(),catalog=current.obsCatalog,capability=availableAction(current);

@@ -73,16 +73,18 @@ try{
     if(url.pathname==='/api/v1/commands'&&request.method()==='POST')commands.push(request);
   });
   assert.equal((await page.goto(origin.href)).status(),200);assert.equal(await page.title(),'LeafSeamer');
+  const loginReply=page.waitForResponse(r=>new URL(r.url()).pathname==='/auth/sessions');
   await login();
+  const {data:{principal_id,session_id}}=await (await loginReply).json();
   const pane=page.getByRole('region',{name:'OBS 场景',exact:true});await pane.waitFor();
   assert.equal(await page.getByText('服务尚未就绪', {exact:false}).count(),0);
   const read=pane.getByRole('button',{name:'读取场景状态',exact:true}),select=pane.getByLabel('目标场景',{exact:true}),send=pane.getByRole('button',{name:'切换节目场景',exact:true});
   const readStatus=async()=>{const wait=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/scene-catalog'));await read.click();return wait;};
   const catalogResponse=await readStatus();assert.equal(catalogResponse.status(),200);
   const {data:catalog}=await catalogResponse.json();
-  await pane.getByText('切换需要当前人员持有手动控制权，且设备处于就绪状态。',{exact:true}).waitFor();
+  assert.equal(catalog.status,'unconfirmed');
+  await pane.getByText('当前会话的场景目录有待确认。',{exact:true}).waitFor();
   const directory=pane.locator('.scene-catalog');
-  await directory.locator('summary').click();
   await directory.getByText(catalog.collection_ref,{exact:true}).waitFor();
   assert.equal(await directory.locator('section').count(),catalog.entries.length);
   for(const entry of catalog.entries){
@@ -97,6 +99,18 @@ try{
     await page.screenshot({path:path.join(output,'obs-catalog-'+width+'.png')});
   }
   await page.setViewportSize({width:1440,height:1000});
+  const confirm=pane.getByRole('button',{name:'确认场景目录',exact:true});
+  assert.equal(await select.count(),0);assert.ok(await confirm.isDisabled());
+  await directory.getByRole('checkbox').check();
+  const approval=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/confirm'));
+  await confirm.click();
+  const response=await approval;
+  assert.equal(response.status(),200);
+  const {data:ready}=await response.json(),{request_id}=response.request().postDataJSON();
+  assert.deepEqual(ready,{...catalog,status:'ready',binding_revision:'2'});
+  await pane.getByText('切换需要当前人员持有手动控制权，且设备处于就绪状态。',{exact:true}).waitFor();
+  assert.equal(await confirm.count(),0);
+  await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
   assert.equal(await select.isDisabled(),true);assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
   await marker(input.ready);
   await waitMarker(input.opened);

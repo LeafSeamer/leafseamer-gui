@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {contractSelection,prepareManualCommand} from '@leafseamer/sdk';
-import {canSubmitObsCut} from '../src/obs-actions.ts';
+import {canSubmitObsCut,canConfirmObsScenes} from '../src/obs-actions.ts';
+import {digestAutomationValue} from '@leafseamer/sdk/automation-program';
 import {createSessionManager,validateSite} from '../src/session.ts';
 
 const site=validateSite({format:'leafseamer.gui.site/1',site_label:'OBS',service_id:'11111111-1111-4111-8111-111111111111',
@@ -29,6 +30,35 @@ function fixture(){
   return {manager:createSessionManager(site,client,storage),client,stored,control,catalog,posts,session};
 }
 async function read(f){await f.manager.login('person','synthetic');await f.manager.readObsScenes();}
+
+test('确认只提交已核对的目录，复读变化、权限缺失和回复丢失时不自动再投',async()=>{
+ for(const mode of ['confirmed','denied','changed','lost','mismatch']){
+  const f=fixture(),submitted=[];
+  Object.assign(f.catalog,{status:'unconfirmed',binding_revision:'1'});
+  if(mode!=='denied')f.session.permissions.push('extension.manage');
+  f.client.confirmSceneCatalog=async(device,body)=>{
+   submitted.push({device,body});
+   if(mode==='lost')throw Error('disconnected');
+   const data={...f.catalog,status:'ready',binding_revision:'2'};
+   if(mode==='mismatch')data.device_session_id='another';
+   return {status:'200',body:{service_id:site.service_id,data}};
+  };
+  await read(f);
+  const before=f.manager.getSnapshot();
+  assert.equal(canConfirmObsScenes(before),mode!=='denied');
+  if(mode==='changed')f.catalog.entries=[{...scene,display_name:'更名'}];
+  await f.manager.confirmObsScenes(before.obsCatalog);
+  const after=f.manager.getSnapshot();
+  assert.equal(submitted.length,['changed','denied'].includes(mode)?0:1);
+  if(submitted.length){
+   assert.equal(submitted[0].device,f.catalog.device_id);
+   assert.equal(submitted[0].body.expected_catalog_digest,await digestAutomationValue(before.obsCatalog));
+  }
+  if(mode==='confirmed')assert.equal(after.obsCatalog.status,'ready');
+  if(['lost','changed','mismatch'].includes(mode))assert.equal(after.obsCatalog,null);
+  assert.equal(canSubmitObsCut(after),false);assert.deepEqual(f.posts,[]);
+ }
+});
 
 test('手动 Cut 使用确认目录、当前控制版本及原请求身份，结算后才能关闭记录',async()=>{
   const f=fixture();await read(f);assert.equal(canSubmitObsCut(f.manager.getSnapshot()),true);

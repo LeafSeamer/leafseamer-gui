@@ -1,6 +1,6 @@
 import type {FormEvent} from 'react';
 import {useState} from 'react';
-import {canDismissObsCut,canRejectObsCut,canSubmitObsCut} from './obs-actions.ts';
+import {canConfirmObsScenes,canDismissObsCut,canRejectObsCut,canSubmitObsCut} from './obs-actions.ts';
 import {commandLabels} from './i18n.ts';
 import type {Copy,Language} from './i18n.ts';
 import type {SessionManager,Snapshot} from './session.ts';
@@ -33,6 +33,7 @@ export function ObsRequestPane({manager,state,copy,language}:Props){
 
 export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{openCommands:()=>void}){
   const [scene,setScene]=useState('');
+  const [reviewed,setReviewed]=useState(false);
   const catalog=state.obsCatalog,canSend=canSubmitObsCut(state),pending=state.obsCommand;
   function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();if(canSend&&scene)void manager.submitObsCut(scene);
@@ -62,6 +63,11 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
           <div className="fact"><dt>OBS UUID</dt><dd><code>{entry.obs_scene_uuid}</code></dd></div>
         </dl>
       </section>)}
+      {canConfirmObsScenes(state)&&<div className="actions">
+        <label><input type="checkbox" disabled={state.busy} checked={reviewed} onChange={e=>setReviewed(e.currentTarget.checked)}/>{copy.obsReviewed}</label>
+        <button type="button" disabled={!reviewed||state.busy} onClick={()=>void manager.confirmObsScenes(catalog)}>{copy.obsConfirm}</button>
+        <p className="muted">{copy.obsConfirmHint}</p>
+      </div>}
     </details>}
     {pending&&(pending.saved.device_id===state.selected
       ?<ObsRequestPane manager={manager} state={state} copy={copy} language={language}/>
