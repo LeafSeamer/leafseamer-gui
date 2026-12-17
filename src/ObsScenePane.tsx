@@ -49,6 +49,20 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
       <button className="primary" disabled={state.busy||!canSend||!scene}>{copy.obsCut}</button>
       {!canSend&&!pending&&<p className="muted">{copy.obsProtected}</p>}
     </form>:<p className="muted">{catalog?copy.obsUnconfirmed:copy.obsNoCatalog}</p>}
+    {catalog&&<details className="scene-catalog" open={catalog.status!=='ready'}>
+      <summary>{copy.obsDirectory} ({catalog.entries.length})</summary>
+      <dl className="facts">
+        <div className="fact"><dt>{copy.obsCollection}</dt><dd><code>{catalog.collection_ref}</code></dd></div>
+        <div className="fact"><dt>{copy.obsRevisions}</dt><dd>{catalog.collection_generation} / {catalog.catalog_revision} / {catalog.binding_revision}</dd></div>
+      </dl>
+      {catalog.entries.map(entry=><section key={entry.scene_id}>
+        <h3><bdi>{entry.display_name}</bdi></h3>
+        <dl className="facts">
+          <div className="fact"><dt>{copy.obsSceneId}</dt><dd><code>{entry.scene_id}</code></dd></div>
+          <div className="fact"><dt>OBS UUID</dt><dd><code>{entry.obs_scene_uuid}</code></dd></div>
+        </dl>
+      </section>)}
+    </details>}
     {pending&&(pending.saved.device_id===state.selected
       ?<ObsRequestPane manager={manager} state={state} copy={copy} language={language}/>
       :<button type="button" onClick={openCommands}>{copy.obsOtherRequest}</button>)}

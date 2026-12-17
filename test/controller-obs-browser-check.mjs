@@ -78,8 +78,25 @@ try{
   assert.equal(await page.getByText('服务尚未就绪', {exact:false}).count(),0);
   const read=pane.getByRole('button',{name:'读取场景状态',exact:true}),select=pane.getByLabel('目标场景',{exact:true}),send=pane.getByRole('button',{name:'切换节目场景',exact:true});
   const readStatus=async()=>{const wait=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/scene-catalog'));await read.click();return wait;};
-  assert.equal((await readStatus()).status(),200);
+  const catalogResponse=await readStatus();assert.equal(catalogResponse.status(),200);
+  const {data:catalog}=await catalogResponse.json();
   await pane.getByText('切换需要当前人员持有手动控制权，且设备处于就绪状态。',{exact:true}).waitFor();
+  const directory=pane.locator('.scene-catalog');
+  await directory.locator('summary').click();
+  await directory.getByText(catalog.collection_ref,{exact:true}).waitFor();
+  assert.equal(await directory.locator('section').count(),catalog.entries.length);
+  for(const entry of catalog.entries){
+    const row=directory.locator('section').filter({hasText:entry.scene_id});
+    assert.equal(await row.locator('h3').textContent(),entry.display_name);
+    await row.getByText(entry.obs_scene_uuid,{exact:true}).waitFor();
+  }
+  for(const [width,height] of [[1440,1000],[390,844]]){
+    await page.setViewportSize({width,height});
+    await directory.evaluate(el=>el.scrollIntoView({block:'center'}));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:path.join(output,'obs-catalog-'+width+'.png')});
+  }
+  await page.setViewportSize({width:1440,height:1000});
   assert.equal(await select.isDisabled(),true);assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
   await marker(input.ready);
   await waitMarker(input.opened);
@@ -115,6 +132,7 @@ try{
     const unavailable=page.waitForResponse(result=>new URL(result.url()).pathname.endsWith('/capabilities'));
     await read.click();assert.equal((await unavailable).status(),503);
     await pane.getByText('读取当前 OBS 场景目录和控制状态。',{exact:true}).waitFor();assert.equal(await select.count(),0);
+    assert.equal(await directory.count(),0);
   }
   await page.setViewportSize({width:390,height:844});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
