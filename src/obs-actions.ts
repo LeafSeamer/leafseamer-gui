@@ -21,10 +21,19 @@ export function canConfirmObsScenes(state:Snapshot){
 }
 const availableAction = (state:Snapshot) => state.capabilities?.devices.find(device=>device.device_id===state.selected&&device.connection_state==='ready')
   ?.actions.find(action=>action.action_id===actionId&&action.capability_version==='1.0.0'&&action.completion.supported.includes('effect_verified'));
+const preparationScopes=[...writeScopes,'device.recover'];
 const hasControl = (state:Snapshot) => state.control?.device_id===state.selected&&state.control?.mode==='manual'&&
-  state.control.gate_state==='ready'&&state.control.pending_change===null&&samePrincipal(state.control.holder,state.session);
-export function canSubmitObsCut(state:Snapshot){
+  state.control.pending_change===null&&samePrincipal(state.control.holder,state.session);
+export function canPrepareObsCut(state:Snapshot){
+  const control=state.control;
   return !state.obsCommand&&state.obsCatalog?.device_id===state.selected&&state.obsCatalog?.status==='ready'&&
+    hasControl(state)&&control?.gate_state==='protected'&&!control.in_flight_command_ids.length&&!control.unresolved_command_ids.length&&
+    !!availableAction(state)&&preparationScopes.every(scope=>canRead(state.session,scope));
+}
+export function canSubmitObsCut(state:Snapshot){
+  const prepared=state.obsPreparation;
+  return !!prepared&&performance.now()<prepared.deadline&&state.control?.gate_state==='ready'&&state.control.record_digest===prepared.controlDigest&&
+    !state.obsCommand&&state.obsCatalog?.device_id===state.selected&&state.obsCatalog?.status==='ready'&&
     !!availableAction(state)&&hasControl(state)&&writeScopes.every(scope=>canRead(state.session,scope));
 }
 export function canDismissObsCut(state:Snapshot){
@@ -105,7 +114,7 @@ export function createObsActions({site,client,storage,state,publish,action,token
   }
   return {reset,restore,api:{
     readObsScenes(){return action(async alive=>{
-      publish({obsCatalog:null,capabilities:null,capabilitiesReadAt:null,control:null});
+      publish({obsCatalog:null,obsPreparation:null,capabilities:null,capabilitiesReadAt:null,control:null});
       const current=state(),device=current.devices.find(value=>value.device_id===current.selected&&value.device_kind==='obs');
       if(!device)return fail('stale');
       if(!canRead(current.session,'device.read'))return fail('forbidden');
@@ -139,15 +148,47 @@ export function createObsActions({site,client,storage,state,publish,action,token
       if(response.body.service_id!==site.service_id||actual!==approved)return fail('incompatible');
       publish({obsCatalog:data});
     });},
+    prepareObsCut(){return action(async alive=>{
+      const current=state(),catalog=current.obsCatalog,control=current.control;
+      if(!catalog||!control||!canPrepareObsCut(current))return fail('stale');
+      publish({obsPreparation:null,control:null});
+      await token(preparationScopes,alive);
+      const expected=await digestAutomationValue(catalog);alive();
+      const request_id=crypto.randomUUID(),started=performance.now();
+      const response=await client.prepareObsCut(catalog.device_id,{request_id,expected_catalog_digest:expected,expected_control_digest:control.record_digest});
+      alive();accept(response.status,'200');if(response.status!=='200')return;
+      const result=response.body,next=result.control;
+      if(result.request_id!==request_id||result.catalog_digest!==expected||!sameScope(next.scope)||
+        next.device_id!==catalog.device_id||next.mode!=='manual'||!samePrincipal(next.holder,current.session)||
+        next.gate_state!=='ready'||next.pending_change!==null||next.control_epoch!==control.control_epoch||
+        next.effective_version!==control.effective_version||!Number.isInteger(result.remaining_ms)||
+        result.remaining_ms<1||result.remaining_ms>5000)return fail('incompatible');
+      // 从请求发出前扣减往返时间，不用本机墙钟推算服务端原截止。
+      const deadline=started+result.remaining_ms;
+      if(performance.now()>=deadline||state().obsCatalog!==catalog)return fail('stale');
+      const lease={deadline,controlDigest:next.record_digest};
+      publish({control:next,obsPreparation:lease});
+      // 只撤下这次准备返回的控制快照，后续读取或新准备不受旧计时器影响。
+      function expire(){
+        const snapshot=state();
+        if(snapshot.obsPreparation!==lease||snapshot.control!==next)return;
+        const left=deadline-performance.now();
+        if(left>0)setTimeout(expire,Math.ceil(left));
+        else publish({control:null});
+      }
+      expire();
+    });},
     submitObsCut(sceneId:string){return action(async alive=>{
       const current=state(),catalog=current.obsCatalog,capability=availableAction(current);
       if(!canSubmitObsCut(current)||!catalog||!capability||!catalog.entries.some(entry=>entry.scene_id===sceneId))return fail('stale');
       const device=catalog.device_id;
-      publish({control:null,obsCatalog:null});
+      const lease=current.obsPreparation!;
+      publish({control:null,obsCatalog:null,obsPreparation:null});
       await token(writeScopes,alive);
       const latest=await readCatalog(device,alive);
       const control=await readControl(device,alive);publish({obsCatalog:latest});
-      if(!sameScene(catalog,latest,sceneId)||!hasControl(state()))return fail('stale');
+      if(!sameScene(catalog,latest,sceneId)||!hasControl(state())||control.gate_state!=='ready'||
+        control.record_digest!==lease.controlDigest||performance.now()>=lease.deadline)return fail('stale');
       const context=await client.createRequestContext({audience:site.service_id!,operations:['submitCommand'],ttl_ms:60000,max_unique_requests:1});
       alive();accept(context.status,'201');if(context.status!=='201')return;
       if(!samePrincipal(context.body.data,current.session))return fail('incompatible');
@@ -158,6 +199,7 @@ export function createObsActions({site,client,storage,state,publish,action,token
       }});alive();
       const {context_id,idempotency_key,correlation_id,...content}=prepared.body;
       const saved:Saved={device_id:device,identity:prepared.identity,rejection:{content,rejection_operation_id:crypto.randomUUID()}};
+      if(performance.now()>=lease.deadline)return fail('stale');
       save(saved);clearEvidence();
       publish({obsCommand:{saved,phase:'unknown',commandId:null},obsCatalog:null,control:null,command:null,evidence:null});
       const response=await client.submitCommand(prepared.body);alive();

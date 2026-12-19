@@ -1,6 +1,6 @@
 import type {FormEvent} from 'react';
-import {useState} from 'react';
-import {canConfirmObsScenes,canDismissObsCut,canRejectObsCut,canSubmitObsCut} from './obs-actions.ts';
+import {useEffect,useState} from 'react';
+import {canConfirmObsScenes,canDismissObsCut,canPrepareObsCut,canRejectObsCut,canSubmitObsCut} from './obs-actions.ts';
 import {commandLabels} from './i18n.ts';
 import type {Copy,Language} from './i18n.ts';
 import type {SessionManager,Snapshot} from './session.ts';
@@ -35,6 +35,18 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
   const [scene,setScene]=useState('');
   const [reviewed,setReviewed]=useState(false);
   const catalog=state.obsCatalog,canSend=canSubmitObsCut(state),pending=state.obsCommand;
+  const canPrepare=canPrepareObsCut(state),deadline=state.obsPreparation?.deadline;
+  const [,updateTime]=useState(0);
+  useEffect(()=>{
+    if(deadline===undefined)return;
+    let timer:number;
+    function tick(){
+      const left=deadline!-performance.now();
+      updateTime(t=>t+1);
+      if(left>0)timer=window.setTimeout(tick,Math.min(100,left));
+    }
+    tick();return ()=>window.clearTimeout(timer);
+  },[deadline]);
   function submit(event:FormEvent<HTMLFormElement>){
     event.preventDefault();if(canSend&&scene)void manager.submitObsCut(scene);
   }
@@ -43,12 +55,14 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
       onClick={()=>void manager.readObsScenes()}>{copy.obsRead}</button></div>
     {catalog?.status==='ready'?<form className="command-search" onSubmit={submit}>
       <label htmlFor="obs-scene">{copy.obsTarget}</label>
-      <select id="obs-scene" value={scene} disabled={state.busy||!canSend} required onChange={event=>setScene(event.currentTarget.value)}>
+      <select id="obs-scene" value={scene} disabled={state.busy||(!canPrepare&&!canSend)} required onChange={event=>setScene(event.currentTarget.value)}>
         <option value="">{copy.obsChoose}</option>
         {catalog.entries.map(entry=><option key={entry.scene_id} value={entry.scene_id}>{entry.display_name}</option>)}
       </select>
+      <button type="button" disabled={state.busy||!canPrepare} onClick={()=>void manager.prepareObsCut()}>{copy.obsPrepare}</button>
       <button className="primary" disabled={state.busy||!canSend||!scene}>{copy.obsCut}</button>
-      {!canSend&&!pending&&<p className="muted">{copy.obsProtected}</p>}
+      {canSend&&<p role="status">{copy.obsReady} <span aria-live="off">{(Math.max(0,deadline!-performance.now())/1000).toFixed(1)} s</span></p>}
+      {!canSend&&!pending&&<p className="muted">{deadline!==undefined?copy.obsExpired:canPrepare?copy.obsPrepareHint:copy.obsProtected}</p>}
     </form>:<p className="muted">{catalog?copy.obsUnconfirmed:copy.obsNoCatalog}</p>}
     {catalog&&<details className="scene-catalog" open={catalog.status!=='ready'}>
       <summary>{copy.obsDirectory} ({catalog.entries.length})</summary>

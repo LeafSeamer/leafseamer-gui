@@ -112,11 +112,31 @@ try{
   assert.equal(await confirm.count(),0);
   await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
   assert.equal(await select.isDisabled(),true);assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
-  await marker(input.ready);
-  await waitMarker(input.opened);
+  await waitMarker(input.ready+'.available');
   assert.equal((await readStatus()).status(),200);
   await select.selectOption({label:input.scene});
-  if(input.recovery)await rejectLostRequest(pane,send);
+  const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
+  assert.ok(await send.isDisabled());
+  const preparation=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/prepare-cut'));
+  await prepare.click();
+  const preparedResponse=await preparation;
+  assert.equal(preparedResponse.status(),200);
+  const prepared=await preparedResponse.json();
+  assert.equal(prepared.control.gate_state,'ready');
+  assert.equal(prepared.request_id,preparedResponse.request().postDataJSON().request_id);
+  assert.ok(prepared.remaining_ms>0&&prepared.remaining_ms<=5000);
+  await pane.getByText('已就绪，剩余',{exact:false}).waitFor();
+  assert.ok(await prepare.isDisabled());assert.equal(commands.length,0);
+  await marker(input.ready);
+  await waitMarker(input.opened);
+  if(input.expiry){
+    await pane.getByText('准备已失效。请重新读取场景状态并再次准备。',{exact:true}).waitFor();
+    const gate=page.locator('.device-detail .fact').filter({hasText:'操作闸门'});
+    await gate.getByText('尚未读取',{exact:true}).waitFor();
+    assert.ok(await send.isDisabled());assert.ok(await prepare.isDisabled());
+    assert.equal(commands.length,0);
+    await page.screenshot({path:path.join(output,'obs-ready-expired.png')});
+  }else if(input.recovery)await rejectLostRequest(pane,send);
   else{
   const responsePromise=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/commands'&&response.request().method()==='POST');
   await send.click();const response=await responsePromise;
@@ -152,8 +172,8 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await page.locator('vite-error-overlay').count(),0);
   await page.screenshot({path:path.join(output,input.recovery?'obs-recovery-mobile.png':'obs-disconnected-mobile.png'),fullPage:true,timeout:10000});
-  assert.deepEqual(errors,[]);assert.equal(commands.length,1);
-  const result=input.recovery?{commands:0,rejected:true}:{commands:1,disconnected:503};
+  assert.deepEqual(errors,[]);assert.equal(commands.length,input.expiry?0:1);
+  const result=input.recovery?{commands:0,rejected:true}:{commands:commands.length,disconnected:503};
   console.log(JSON.stringify({browser:'Edge',command_responses:'real_controller',...result,protected:true}));
 }catch(error){
   await page?.screenshot({path:path.join(output,'obs-browser-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});

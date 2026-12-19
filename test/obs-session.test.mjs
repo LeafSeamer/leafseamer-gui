@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {contractSelection,prepareManualCommand} from '@leafseamer/sdk';
-import {canSubmitObsCut,canConfirmObsScenes} from '../src/obs-actions.ts';
+import {canSubmitObsCut,canPrepareObsCut,canConfirmObsScenes} from '../src/obs-actions.ts';
 import {digestAutomationValue} from '@leafseamer/sdk/automation-program';
 import {createSessionManager,validateSite} from '../src/session.ts';
 
@@ -12,14 +12,21 @@ const principal={issuer_id:'issuer',issuer_epoch:'issuer_epoch',principal_id:'pe
 const scene={scene_id:'selected',display_name:'节目',obs_scene_uuid:'11111111-1111-4111-8111-111111111111'};
 
 function fixture(){
-  const session={...principal,permissions:['device.read','control.read','device.command','command.read','request.create','command.cancel']},device={device_id:'obs_device',device_kind:'obs'};
+  const session={...principal,permissions:['device.read','control.read','device.command','device.recover','command.read','request.create','command.cancel']},device={device_id:'obs_device',device_kind:'obs'};
   const catalog={device_id:device.device_id,device_session_id:'session',collection_ref:'collection',collection_generation:'1',catalog_revision:'1',binding_revision:'2',status:'ready',entries:[scene]};
-  const control={device_id:device.device_id,scope,control_epoch:'epoch',effective_version:'1',pending_change:null,gate_state:'ready',mode:'manual',holder:principal};
+  const control={device_id:device.device_id,scope,control_epoch:'epoch',effective_version:'1',pending_change:null,gate_state:'protected',mode:'manual',holder:principal,
+    record_digest:'protected',in_flight_command_ids:[],unresolved_command_ids:[]};
   const requestContext={...principal,context_id:'context',context_epoch:'2',service_id:site.service_id,audience:site.service_id,selection:contractSelection,operations:['submitCommand']};
   const capability={action_id:'obs.program_scene.set',capability_version:'1.0.0',completion:{supported:['effect_verified']},evidence_timeout_ms:1000};
   const stored=new Map(),storage={getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value),removeItem:key=>stored.delete(key)};
   const data=value=>({status:'200',body:{service_id:site.service_id,data:value}}),posts=[];
   const client={clearLocalState(){},async login(){return {status:'201',body:{data:session}};},async issueToken(){return {status:'201'};},
+    async prepareObsCut(id,request){
+      assert.equal(id,device.device_id);assert.equal(request.expected_control_digest,control.record_digest);
+      assert.equal(request.expected_catalog_digest,await digestAutomationValue(catalog));
+      Object.assign(control,{gate_state:'ready',record_digest:'ready'});
+      return {status:'200',body:{request_id:request.request_id,catalog_digest:request.expected_catalog_digest,control:structuredClone(control),remaining_ms:4000}};
+    },
     async listDevices(){return data({items:[device],next_cursor:null,catalog_revision:'1'});},async getControl(){return {status:'200',body:structuredClone(control)};},
     async getCapabilities(){return data({devices:[{...device,connection_state:'ready',actions:[capability]}]});},async getSceneCatalog(){return data(structuredClone(catalog));},
     async createRequestContext(){return {status:'201',body:{data:requestContext}};},async submitCommand(body){posts.push(body);
@@ -29,7 +36,31 @@ function fixture(){
       state:{command_id:'command',scope,phase:'finished',resource_status:'clear'}}}};}};
   return {manager:createSessionManager(site,client,storage),client,stored,control,catalog,posts,session};
 }
-async function read(f){await f.manager.login('person','synthetic');await f.manager.readObsScenes();}
+async function read(f,prepare=true){
+  await f.manager.login('person','synthetic');await f.manager.readObsScenes();
+  if(prepare&&canPrepareObsCut(f.manager.getSnapshot()))await f.manager.prepareObsCut();
+}
+
+test('准备和切换分离，准备响应超时、持有人变化、缺少恢复权限均不能写入',async()=>{
+ for(const mode of ['ready','expired','changed','denied']){
+  const f=fixture();let requests=0;
+  if(mode==='denied')f.session.permissions=f.session.permissions.filter(p=>p!=='device.recover');
+  const prepare=f.client.prepareObsCut;
+  f.client.prepareObsCut=async(...args)=>{
+   requests++;
+   const response=await prepare(...args);
+   if(mode==='expired'){response.body.remaining_ms=1;await new Promise(resolve=>setTimeout(resolve,15));}
+   if(mode==='changed')response.body.control.holder={...principal,principal_id:'other'};
+   return response;
+  };
+  await read(f,false);assert.equal(canSubmitObsCut(f.manager.getSnapshot()),false);
+  await f.manager.prepareObsCut();
+  assert.equal(requests,mode==='denied'?0:1);
+  assert.equal(canSubmitObsCut(f.manager.getSnapshot()),mode==='ready');
+  if(mode==='ready')f.control.record_digest='later';
+  await f.manager.submitObsCut(scene.scene_id);assert.deepEqual(f.posts,[]);
+ }
+});
 
 test('确认只提交已核对的目录，复读变化、权限缺失和回复丢失时不自动再投',async()=>{
  for(const mode of ['confirmed','denied','changed','lost','mismatch']){
