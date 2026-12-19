@@ -112,54 +112,61 @@ try{
   assert.equal(await confirm.count(),0);
   await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
   assert.equal(await select.isDisabled(),true);assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
-  await waitMarker(input.ready+'.available');
-  assert.equal((await readStatus()).status(),200);
-  await select.selectOption({label:input.scene});
-  const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
-  assert.ok(await send.isDisabled());
-  const preparation=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/prepare-cut'));
-  await prepare.click();
-  const preparedResponse=await preparation;
-  assert.equal(preparedResponse.status(),200);
-  const prepared=await preparedResponse.json();
-  assert.equal(prepared.control.gate_state,'ready');
-  assert.equal(prepared.request_id,preparedResponse.request().postDataJSON().request_id);
-  assert.ok(prepared.remaining_ms>0&&prepared.remaining_ms<=5000);
-  await pane.getByText('已就绪，剩余',{exact:false}).waitFor();
-  assert.ok(await prepare.isDisabled());assert.equal(commands.length,0);
-  await marker(input.ready);
-  await waitMarker(input.opened);
-  if(input.expiry){
-    await pane.getByText('准备已失效。请重新读取场景状态并再次准备。',{exact:true}).waitFor();
-    const gate=page.locator('.device-detail .fact').filter({hasText:'操作闸门'});
-    await gate.getByText('尚未读取',{exact:true}).waitFor();
-    assert.ok(await send.isDisabled());assert.ok(await prepare.isDisabled());
-    assert.equal(commands.length,0);
-    await page.screenshot({path:path.join(output,'obs-ready-expired.png')});
-  }else if(input.recovery)await rejectLostRequest(pane,send);
-  else{
-  const responsePromise=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/commands'&&response.request().method()==='POST');
-  await send.click();const response=await responsePromise;
-  assert.equal(response.status(),202);
-  const body=response.request().postDataJSON(),admission=await response.json();
-  assert.equal(body.action_id,'obs.program_scene.set');assert.equal(body.origin,'manual');assert.equal(body.parameters.scene_ref.scene_id,input.scene_id);
-  assert.equal(admission.decision,'accepted');assert.equal(commands.length,1);
-  await marker(input.submitted,JSON.stringify({body,response:{status:response.status(),body:admission}}));
-  await waitMarker(input.settled);
-  const commandPath='/api/v1/commands/'+admission.command_ref.object_id;
-  const readCommand=page.waitForResponse(result=>new URL(result.url()).pathname===commandPath);
-  await pane.getByRole('button',{name:'查询切换结果',exact:true}).click();const status=await readCommand;assert.equal(status.status(),200);
-  const record=(await status.json()).record;
-  assert.equal(record.state.outcome,'succeeded');assert.equal(record.state.resource_status,'clear');
-  await pane.getByText('已结束 · 成功 · 无占用',{exact:true}).waitFor();
-  const saved=await page.evaluate(()=>Object.entries(sessionStorage).filter(([key])=>key.startsWith('leafseamer.obs-command.v1:')).map(([,value])=>JSON.parse(value)));
-  assert.equal(saved.length,1);assert.deepEqual(Object.keys(saved[0]).sort(),['device_id','identity','rejection']);assert.equal(saved[0].identity.request_digest,admission.identity.request_digest);
-  await pane.screenshot({path:path.join(output,'obs-cut-result.png'),timeout:10000});
-  await pane.getByRole('button',{name:'关闭已结束的切换记录',exact:true}).click();
-  assert.equal((await readStatus()).status(),200);
-  await select.waitFor();assert.equal(await send.isDisabled(),true);assert.equal(commands.length,1);
+  const targets=[{display_name:input.scene,scene_id:input.scene_id}];
+  if(!input.expiry&&!input.recovery)targets.push(input.original);
+  const requests=new Set();
+  for(const [index,scene] of targets.entries()){
+    const suffix=index===0?'':'.next';
+    await waitMarker(input.ready+suffix+'.available');
+    assert.equal((await readStatus()).status(),200);
+    await select.selectOption({label:scene.display_name});
+    const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
+    assert.ok(await send.isDisabled());
+    const preparation=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/prepare-cut'));
+    await prepare.click();
+    const preparedResponse=await preparation;
+    assert.equal(preparedResponse.status(),200);
+    const prepared=await preparedResponse.json();
+    assert.equal(prepared.control.gate_state,'ready');
+    assert.ok(!requests.has(prepared.request_id));requests.add(prepared.request_id);
+    assert.equal(prepared.request_id,preparedResponse.request().postDataJSON().request_id);
+    assert.ok(prepared.remaining_ms>0&&prepared.remaining_ms<=5000);
+    await pane.getByText('已就绪，剩余',{exact:false}).waitFor();
+    assert.ok(await prepare.isDisabled());assert.equal(commands.length,index);
+    await marker(input.ready+suffix);
+    await waitMarker(input.opened+suffix);
+    if(input.expiry){
+      await pane.getByText('准备已失效。请重新读取场景状态并再次准备。',{exact:true}).waitFor();
+      const gate=page.locator('.device-detail .fact').filter({hasText:'操作闸门'});
+      await gate.getByText('尚未读取',{exact:true}).waitFor();
+      assert.ok(await send.isDisabled());assert.ok(await prepare.isDisabled());
+      assert.equal(commands.length,0);
+      await page.screenshot({path:path.join(output,'obs-ready-expired.png')});
+    }else if(input.recovery)await rejectLostRequest(pane,send);
+    else{
+      const responsePromise=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/commands'&&response.request().method()==='POST');
+      await send.click();const response=await responsePromise;
+      assert.equal(response.status(),202);
+      const body=response.request().postDataJSON(),admission=await response.json();
+      assert.equal(body.action_id,'obs.program_scene.set');assert.equal(body.origin,'manual');assert.equal(body.parameters.scene_ref.scene_id,scene.scene_id);
+      assert.equal(admission.decision,'accepted');assert.equal(commands.length,index+1);
+      await marker(input.submitted+suffix,JSON.stringify({body,response:{status:response.status(),body:admission}}));
+      await waitMarker(input.settled+suffix);
+      const commandPath='/api/v1/commands/'+admission.command_ref.object_id;
+      const readCommand=page.waitForResponse(result=>new URL(result.url()).pathname===commandPath);
+      await pane.getByRole('button',{name:'查询切换结果',exact:true}).click();const status=await readCommand;assert.equal(status.status(),200);
+      const record=(await status.json()).record;
+      assert.equal(record.state.outcome,'succeeded');assert.equal(record.state.resource_status,'clear');
+      await pane.getByText('已结束 · 成功 · 无占用',{exact:true}).waitFor();
+      const saved=await page.evaluate(()=>Object.entries(sessionStorage).filter(([key])=>key.startsWith('leafseamer.obs-command.v1:')).map(([,value])=>JSON.parse(value)));
+      assert.equal(saved.length,1);assert.deepEqual(Object.keys(saved[0]).sort(),['device_id','identity','rejection']);assert.equal(saved[0].identity.request_digest,admission.identity.request_digest);
+      await pane.screenshot({path:path.join(output,'obs-cut-result'+suffix+'.png'),timeout:10000});
+      await pane.getByRole('button',{name:'关闭已结束的切换记录',exact:true}).click();
+      assert.equal((await readStatus()).status(),200);
+      await select.waitFor();assert.equal(await send.isDisabled(),true);assert.equal(commands.length,index+1);
+    }
+    await marker(input.checked+suffix);
   }
-  await marker(input.checked);
   if(!input.recovery){
     await waitMarker(input.disconnected);
     expectUnavailable=true;
@@ -172,7 +179,7 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await page.locator('vite-error-overlay').count(),0);
   await page.screenshot({path:path.join(output,input.recovery?'obs-recovery-mobile.png':'obs-disconnected-mobile.png'),fullPage:true,timeout:10000});
-  assert.deepEqual(errors,[]);assert.equal(commands.length,input.expiry?0:1);
+  assert.deepEqual(errors,[]);assert.equal(commands.length,input.expiry?0:targets.length);
   const result=input.recovery?{commands:0,rejected:true}:{commands:commands.length,disconnected:503};
   console.log(JSON.stringify({browser:'Edge',command_responses:'real_controller',...result,protected:true}));
 }catch(error){
