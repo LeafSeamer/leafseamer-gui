@@ -137,7 +137,7 @@ async function run(){
   assert.equal(response.status(),200);
   const {data:ready}=await response.json(),{request_id}=response.request().postDataJSON();
   assert.deepEqual(ready,{...catalog,status:'ready',binding_revision:'2'});
-  if(input.installed&&!input.rebuild){
+  if(input.installed&&!input.rebuild&&!input.cut){
     const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
     await prepare.waitFor();
     assert.ok(await prepare.isDisabled()&&await send.isDisabled());
@@ -154,8 +154,8 @@ async function run(){
   assert.equal(await confirm.count(),0);
   await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
   assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
-  const targets=[{display_name:input.scene,scene_id:input.scene_id}];
-  if(!input.expiry&&!input.recovery)targets.push(input.original);
+  const targets=[{display_name:input.scene,scene_id:input.cut?catalog.entries.find(entry=>entry.display_name===input.scene).scene_id:input.scene_id}];
+  if(!input.expiry&&!input.recovery&&!input.installed)targets.push(input.original);
   const requests=new Set();
   for(const [index,scene] of targets.entries()){
     const suffix=index===0?'':'.next';
@@ -194,11 +194,17 @@ async function run(){
       assert.equal(body.action_id,'obs.program_scene.set');assert.equal(body.origin,'manual');assert.equal(body.parameters.scene_ref.scene_id,scene.scene_id);
       assert.equal(admission.decision,'accepted');assert.equal(commands.length,index+1);
       await marker(input.submitted+suffix,JSON.stringify({body,response:{status:response.status(),body:admission}}));
-      await waitMarker(input.settled+suffix);
+      if(!input.installed)await waitMarker(input.settled+suffix);
       const commandPath='/api/v1/commands/'+admission.command_ref.object_id;
-      const readCommand=page.waitForResponse(result=>new URL(result.url()).pathname===commandPath);
-      await pane.getByRole('button',{name:'查询切换结果',exact:true}).click();const status=await readCommand;assert.equal(status.status(),200);
-      const record=(await status.json()).record;
+      let record;
+      const until=performance.now()+12000;
+      do{
+        const readCommand=page.waitForResponse(result=>new URL(result.url()).pathname===commandPath);
+        await pane.getByRole('button',{name:'查询切换结果',exact:true}).click();const status=await readCommand;assert.equal(status.status(),200);
+        record=(await status.json()).record;
+        if(!input.installed||record.state.phase==='finished'&&record.state.resource_status==='clear')break;
+        await delay(250);
+      }while(performance.now()<until);
       assert.equal(record.state.outcome,'succeeded');assert.equal(record.state.resource_status,'clear');
       await pane.getByText('已结束 · 成功 · 无占用',{exact:true}).waitFor();
       const saved=await page.evaluate(()=>Object.entries(sessionStorage).filter(([key])=>key.startsWith('leafseamer.obs-command.v1:')).map(([,value])=>JSON.parse(value)));
@@ -209,6 +215,12 @@ async function run(){
       await select.waitFor();assert.equal(await send.isDisabled(),true);assert.equal(commands.length,index+1);
     }
     await marker(input.checked+suffix);
+  }
+  if(input.installed&&input.cut){
+    await changeControl(false);
+    assert.deepEqual(errors,[]);assert.equal(commands.length,1);
+    console.log(JSON.stringify({browser:'Edge',acquired:true,released:true,commands:1}));
+    return;
   }
   if(!input.recovery){
     if(input.rebuild){
