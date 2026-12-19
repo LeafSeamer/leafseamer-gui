@@ -55,7 +55,31 @@ async function rejectLostRequest(pane,send){
   await pane.getByText('原请求已被拒绝。',{exact:true}).waitFor({state:'detached'});
   assert.deepEqual(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith('leafseamer.obs-command.v1:'))),[]);
 }
-try{
+async function changeControl(acquire){
+  const pane=page.getByRole('region',{name:'人员控制',exact:true});
+  await pane.getByLabel('操作原因',{exact:true}).fill(acquire?'核对当前 OBS 目录':'完成目录核对');
+  await pane.getByRole('button',{name:acquire?'准备接管':'准备释放',exact:true}).click();
+  await pane.locator('[data-control-phase="prepared"]').waitFor();
+  const accepted=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(acquire?'/control/acquire':'/control/release'));
+  await pane.getByRole('button',{name:'确认提交',exact:true}).click();
+  assert.equal((await accepted).status(),202);
+  for(let attempt=0;attempt<20;attempt++){
+    const queried=page.waitForResponse(r=>new URL(r.url()).pathname.includes('/control-operations/'));
+    await pane.getByRole('button',{name:'查询原操作',exact:true}).click();
+    const response=await queried;
+    assert.equal(response.status(),200);
+    const operation=await response.json();
+    if(operation.state==='effective'){
+      assert.equal(operation.kind,acquire?'acquire':'release');
+      await pane.locator('[data-control-state="effective"]').waitFor();
+      await pane.getByRole('button',{name:'关闭已确认记录',exact:true}).click();
+      return;
+    }
+    assert.equal(operation.state,'pending');await delay(100);
+  }
+  assert.fail('obs_control_not_effective');
+}
+async function run(){
   browser=await chromium.launch({executablePath:path.resolve(process.argv[3]),headless:true,args:['--ignore-certificate-errors-spki-list='+input.spki]});
   page=await (await browser.newContext({viewport:{width:1440,height:950},locale:'zh-CN'})).newPage();
   page.setDefaultTimeout(12000);
@@ -80,6 +104,11 @@ try{
   assert.equal(await page.getByText('服务尚未就绪', {exact:false}).count(),0);
   const read=pane.getByRole('button',{name:'读取场景状态',exact:true}),select=pane.getByLabel('目标场景',{exact:true}),send=pane.getByRole('button',{name:'切换节目场景',exact:true});
   const readStatus=async()=>{const wait=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/scene-catalog'));await read.click();return wait;};
+  if(input.installed){
+    await changeControl(true);
+    await marker(input.acquired);
+    await waitMarker(input.started);
+  }
   const catalogResponse=await readStatus();assert.equal(catalogResponse.status(),200);
   const {data:catalog}=await catalogResponse.json();
   assert.equal(catalog.status,'unconfirmed');
@@ -108,6 +137,19 @@ try{
   assert.equal(response.status(),200);
   const {data:ready}=await response.json(),{request_id}=response.request().postDataJSON();
   assert.deepEqual(ready,{...catalog,status:'ready',binding_revision:'2'});
+  if(input.installed){
+    const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
+    await prepare.waitFor();
+    assert.ok(await prepare.isDisabled()&&await send.isDisabled());
+    await changeControl(false);
+    await pane.getByText('读取当前 OBS 场景目录和控制状态。',{exact:true}).waitFor();
+    assert.equal(await select.count(),0);
+    assert.equal(await directory.count(),0);
+    assert.deepEqual(errors,[]);assert.equal(commands.length,0);
+    await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
+    console.log(JSON.stringify({browser:'Edge',acquired:true,released:true,commands:0}));
+    return;
+  }
   await pane.getByText('准备只会开闸。就绪后仍需点击切换节目场景。',{exact:true}).waitFor();
   assert.equal(await confirm.count(),0);
   await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
@@ -208,7 +250,8 @@ try{
   assert.deepEqual(errors,[]);assert.equal(commands.length,input.expiry?0:targets.length);
   const result=input.recovery?{commands:0,rejected:true}:{commands:commands.length,disconnected:503};
   console.log(JSON.stringify({browser:'Edge',command_responses:'real_controller',...result,protected:true}));
-}catch(error){
+}
+try{await run();}catch(error){
   await page?.screenshot({path:path.join(output,'obs-browser-failure.png'),fullPage:true,timeout:5000}).catch(()=>{});
   console.error(JSON.stringify({error:String(error.stack),errors,text:await page?.locator('body').innerText({timeout:3000}).catch(()=>null)}));
   process.exitCode=1;

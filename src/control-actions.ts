@@ -146,7 +146,10 @@ export function createControlActions({site, client, storage, state, publish, act
         // 请求上下文绑定准备时的原令牌；确认不能换令牌或重新签发上下文。
         save(pending.request);
         // 先封存查原身份并销毁本页发送资格；并发点击、异常或重载都不能重发。
-        publish({controlOffer:null,controlAction: {...pending, phase: 'unknown', prepared: null,offer:undefined}});
+        // 变更控制权会退役当前设备的旧出口。即使响应丢失，也不能沿用其目录或开闸资格。
+        const changesOwner=['acquireControl','releaseControl','acceptTransfer'].includes(prepared.operation);
+        publish({controlOffer:null,controlAction: {...pending, phase: 'unknown', prepared: null,offer:undefined},
+          ...(changesOwner&&{capabilities:null,capabilitiesReadAt:null,obsCatalog:null,obsPreparation:null})});
         const response = await submit(prepared); alive();
         if (response.status !== '202' && response.status !== '200') { accept(response.status, '202'); return; }
         publish({controlAction: {...pending, phase: 'accepted', prepared: null, receipt: receipt(response.body, pending.request), operation: null,offer:undefined}});
