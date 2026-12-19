@@ -134,7 +134,8 @@ export function createObsActions({site,client,storage,state,publish,action,token
       const device=reviewed.device_id;
       // 任一环节失败都须重新读取。确认仅改变目录绑定，不能沿用先前控制状态。
       publish({obsCatalog:null,control:null});
-      await token(['device.read','extension.manage'],alive);
+      const refreshControl=current.control?.device_id===device&&canRead(current.session,'control.read');
+      await token(['device.read','extension.manage',...(refreshControl?['control.read']:[])],alive);
       const expected=await digestAutomationValue(reviewed);alive();
       const latest=await readCatalog(device,alive);
       const digest=await digestAutomationValue(latest);alive();
@@ -146,6 +147,7 @@ export function createObsActions({site,client,storage,state,publish,action,token
       const approved=await digestAutomationValue({...reviewed,status:'ready',binding_revision:'2'});
       const actual=await digestAutomationValue(data);alive();
       if(response.body.service_id!==site.service_id||actual!==approved)return fail('incompatible');
+      if(refreshControl)await readControl(device,alive);
       publish({obsCatalog:data});
     });},
     prepareObsCut(){return action(async alive=>{

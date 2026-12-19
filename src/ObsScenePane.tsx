@@ -64,6 +64,10 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
       {canSend&&<p role="status">{copy.obsReady} <span aria-live="off">{(Math.max(0,deadline!-performance.now())/1000).toFixed(1)} s</span></p>}
       {!canSend&&!pending&&<p className="muted">{deadline!==undefined?copy.obsExpired:canPrepare?copy.obsPrepareHint:copy.obsProtected}</p>}
     </form>:<p className="muted">{catalog?copy.obsUnconfirmed:copy.obsNoCatalog}</p>}
+    {!pending&&!canSend&&(!catalog||deadline!==undefined)&&<details className="scene-catalog" open={deadline!==undefined}>
+      <summary>{copy.obsRestore}</summary>
+      <ol><li>{copy.obsRestoreControl}</li><li>{copy.obsRestoreHost}</li><li>{copy.obsRestoreReview}</li></ol>
+    </details>}
     {catalog&&<details className="scene-catalog" open={catalog.status!=='ready'}>
       <summary>{copy.obsDirectory} ({catalog.entries.length})</summary>
       <dl className="facts">

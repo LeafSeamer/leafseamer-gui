@@ -84,7 +84,7 @@ try{
   const {data:catalog}=await catalogResponse.json();
   assert.equal(catalog.status,'unconfirmed');
   await pane.getByText('当前会话的场景目录有待确认。',{exact:true}).waitFor();
-  const directory=pane.locator('.scene-catalog');
+  const directory=pane.locator('.scene-catalog').filter({has:page.locator('dl')});
   await directory.getByText(catalog.collection_ref,{exact:true}).waitFor();
   assert.equal(await directory.locator('section').count(),catalog.entries.length);
   for(const entry of catalog.entries){
@@ -108,10 +108,10 @@ try{
   assert.equal(response.status(),200);
   const {data:ready}=await response.json(),{request_id}=response.request().postDataJSON();
   assert.deepEqual(ready,{...catalog,status:'ready',binding_revision:'2'});
-  await pane.getByText('切换需要当前人员持有手动控制权，且设备处于就绪状态。',{exact:true}).waitFor();
+  await pane.getByText('准备只会开闸。就绪后仍需点击切换节目场景。',{exact:true}).waitFor();
   assert.equal(await confirm.count(),0);
   await marker(input.confirmed,JSON.stringify({ready,actor:{principal_id,session_id,request_id}}));
-  assert.equal(await select.isDisabled(),true);assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
+  assert.equal(await send.isDisabled(),true);assert.equal(commands.length,0);
   const targets=[{display_name:input.scene,scene_id:input.scene_id}];
   if(!input.expiry&&!input.recovery)targets.push(input.original);
   const requests=new Set();
@@ -136,7 +136,8 @@ try{
     await marker(input.ready+suffix);
     await waitMarker(input.opened+suffix);
     if(input.expiry){
-      await pane.getByText('准备已失效。请重新读取场景状态并再次准备。',{exact:true}).waitFor();
+      await pane.getByText('准备已失效。请先核对控制和连接状态。',{exact:true}).waitFor();
+      await pane.getByText('请管理员在受保护的本机管理入口重建 OBS 连接。工作台无法启动设备进程。',{exact:true}).waitFor();
       const gate=page.locator('.device-detail .fact').filter({hasText:'操作闸门'});
       await gate.getByText('尚未读取',{exact:true}).waitFor();
       assert.ok(await send.isDisabled());assert.ok(await prepare.isDisabled());
@@ -168,6 +169,31 @@ try{
     await marker(input.checked+suffix);
   }
   if(!input.recovery){
+    if(input.rebuild){
+      await waitMarker(input.ready+'.rebuilt');
+      const refreshed=await readStatus();
+      assert.equal(refreshed.status(),200);
+      const replacement=(await refreshed.json()).data;
+      assert.equal(replacement.status,'unconfirmed');
+      assert.notEqual(replacement.device_session_id,catalog.device_session_id);
+      assert.notEqual(replacement.collection_ref,catalog.collection_ref);
+      assert.equal(await send.count(),0);
+      await directory.getByText(replacement.collection_ref,{exact:true}).waitFor();
+      await directory.getByRole('checkbox').check();
+      const confirmed=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/confirm'));
+      await confirm.click();assert.equal((await confirmed).status(),200);
+      await pane.getByText('准备只会开闸。就绪后仍需点击切换节目场景。',{exact:true}).waitFor();
+      assert.equal((await readStatus()).status(),200);
+      await select.selectOption({label:input.scene});
+      const again=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/scene-catalog/prepare-cut'));
+      await pane.getByRole('button',{name:'准备本次切换',exact:true}).click();
+      const response=await again;assert.equal(response.status(),200);
+      const next=await response.json();
+      assert.ok(!requests.has(next.request_id));assert.equal(next.control.gate_state,'ready');
+      await pane.getByText('已就绪，剩余',{exact:false}).waitFor();
+      assert.equal(commands.length,0);
+      await marker(input.checked+'.rebuilt');
+    }
     await waitMarker(input.disconnected);
     expectUnavailable=true;
     const unavailable=page.waitForResponse(result=>new URL(result.url()).pathname.endsWith('/capabilities'));

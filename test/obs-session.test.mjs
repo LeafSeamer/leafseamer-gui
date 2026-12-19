@@ -91,6 +91,29 @@ test('确认只提交已核对的目录，复读变化、权限缺失和回复�
  }
 });
 
+test('确认后复读已有控制状态，不向无控制读取权限的目录管理员索取控制范围',async()=>{
+ for(const hasControl of [true,false]){
+  const f=fixture(),scopes=[];
+  f.session.permissions=['device.read','extension.manage',...(hasControl?['control.read']:[])];
+  Object.assign(f.catalog,{status:'unconfirmed',binding_revision:'1'});
+  f.client.issueToken=async({requested_scopes})=>{
+   scopes.push(requested_scopes);
+   return {status:'201',body:{data:{expires_in:60}}};
+  };
+  f.client.confirmSceneCatalog=async()=>({status:'200',body:{service_id:site.service_id,data:{...f.catalog,status:'ready',binding_revision:'2'}}});
+  await read(f,false);
+  const before=f.manager.getSnapshot();
+  await f.manager.confirmObsScenes(before.obsCatalog);
+  const after=f.manager.getSnapshot();
+  assert.equal(after.obsCatalog.status,'ready');
+  assert.equal(!!after.control,hasControl);
+  assert.deepEqual(scopes.at(-1),['device.read','extension.manage',...(hasControl?['control.read']:[])]);
+  const issued=scopes.length;
+  await f.manager.readObsScenes();
+  assert.equal(scopes.length,issued);
+ }
+});
+
 test('手动 Cut 使用确认目录、当前控制版本及原请求身份，结算后才能关闭记录',async()=>{
   const f=fixture();await read(f);assert.equal(canSubmitObsCut(f.manager.getSnapshot()),true);
   await f.manager.submitObsCut(scene.scene_id);
