@@ -67,6 +67,10 @@ export function ObsScenePane({manager,state,copy,language,openCommands}:Props&{o
     {!pending&&!canSend&&(!catalog||deadline!==undefined)&&<details className="scene-catalog" open={deadline!==undefined}>
       <summary>{copy.obsRestore}</summary>
       <ol><li>{copy.obsRestoreControl}</li><li>{copy.obsRestoreHost}</li><li>{copy.obsRestoreReview}</li></ol>
+      {deadline!==undefined&&<div>
+        <p className="muted">{copy.obsRestoreRenew}</p>
+        <button type="button" disabled={state.busy||!!state.controlAction} onClick={()=>void manager.refreshSession()}>{copy.renew}</button>
+      </div>}
     </details>}
     {catalog&&<details className="scene-catalog" open={catalog.status!=='ready'}>
       <summary>{copy.obsDirectory} ({catalog.entries.length})</summary>

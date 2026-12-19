@@ -137,7 +137,7 @@ async function run(){
   assert.equal(response.status(),200);
   const {data:ready}=await response.json(),{request_id}=response.request().postDataJSON();
   assert.deepEqual(ready,{...catalog,status:'ready',binding_revision:'2'});
-  if(input.installed){
+  if(input.installed&&!input.rebuild){
     const prepare=pane.getByRole('button',{name:'准备本次切换',exact:true});
     await prepare.waitFor();
     assert.ok(await prepare.isDisabled()&&await send.isDisabled());
@@ -212,6 +212,16 @@ async function run(){
   }
   if(!input.recovery){
     if(input.rebuild){
+      if(input.installed){
+        const renewal=page.waitForResponse(r=>new URL(r.url()).pathname==='/auth/sessions/refresh');
+        await pane.getByRole('button',{name:'续期会话',exact:true}).click();
+        assert.equal((await renewal).status(),200);
+        await pane.waitFor({state:'detached'});
+        await page.getByRole('button',{name:'刷新',exact:true}).click();
+        await changeControl(false);
+        await changeControl(true);
+        await marker(input.acquired+'.again');
+      }
       await waitMarker(input.ready+'.rebuilt');
       const refreshed=await readStatus();
       assert.equal(refreshed.status(),200);
@@ -235,6 +245,14 @@ async function run(){
       await pane.getByText('已就绪，剩余',{exact:false}).waitFor();
       assert.equal(commands.length,0);
       await marker(input.checked+'.rebuilt');
+      if(input.installed){
+        await pane.getByText('准备已失效。请先核对控制和连接状态。',{exact:true}).waitFor();
+        await page.getByRole('button',{name:'刷新',exact:true}).click();
+        await changeControl(false);
+        assert.deepEqual(errors,[]);assert.equal(commands.length,0);
+        console.log(JSON.stringify({browser:'Edge',acquired:true,released:true,commands:0,rebuilt:true}));
+        return;
+      }
     }
     await waitMarker(input.disconnected);
     expectUnavailable=true;
